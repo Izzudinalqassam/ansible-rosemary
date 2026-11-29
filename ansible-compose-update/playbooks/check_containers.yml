@@ -10,7 +10,7 @@
   hosts: servers
   become: true
   gather_facts: false
-  serial: 15
+  ignore_unreachable: true
 
   vars:
     compose_base_dir: "/data/compose"
