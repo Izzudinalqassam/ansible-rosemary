@@ -1,8 +1,8 @@
 ---
 # =====================================================================
-# STEP 2: Install Docker CE + atur docker & containerd root dir (/data atau /root)
-# Aturan: kalau /data ada → /data/docker & /data/containerd
-#         kalau /data tidak ada → /root/docker & /root/containerd
+# STEP 2: Install Docker CE + atur docker & containerd root dir (/data atau default)
+# Aturan: kalau /data ada        → /data/docker & /data/containerd
+#         kalau /data tidak ada  → /var/lib/docker & /var/lib/containerd (default Docker/containerd)
 # =====================================================================
 
 - name: Update apt package index

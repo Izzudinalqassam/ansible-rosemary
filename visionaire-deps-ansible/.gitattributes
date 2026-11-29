@@ -1,0 +1,4 @@
+# Enforce LF line endings for all text files
+* text=auto eol=lf
+compose-examples/**/*.yaml text eol=lf
+compose-examples/**/*.yml text eol=lf
