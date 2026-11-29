@@ -143,6 +143,10 @@ File: `inventory/group_vars/all.yml`
 | `ansible_ssh_pass` | Password SSH (hapus jika pakai key) | `"password123"` |
 | `ansible_become_pass` | Password sudo di server | `"password123"` |
 | `docker_compose_version` | Versi docker-compose | `"1.29.2"` |
+| `docker_root_if_data_exists` | Path data-root Docker jika `/data` ada | `"/data/docker"` |
+| `docker_root_if_no_data` | Path data-root Docker jika `/data` tidak ada | `"/var/lib/docker"` |
+| `containerd_root_if_data_exists` | Path data-root containerd jika `/data` ada | `"/data/containerd"` |
+| `containerd_root_if_no_data` | Path data-root containerd jika `/data` tidak ada | `"/var/lib/containerd"` |
 | `deploy_root_if_data_exists` | Path deployment jika `/data` ada | `"/data/deployments"` |
 | `deploy_root_if_no_data` | Path deployment jika `/data` tidak ada | `"/deployments"` |
 | `mandatory_services` | Service yang selalu di-deploy | `[database, dashboard]` |
@@ -553,14 +557,15 @@ Service berikut **tidak bisa jalan bersamaan di 1 server** karena port yang sama
 
 ## Lokasi Deployment di Server
 
-Ansible otomatis mendeteksi lokasi:
+Ansible otomatis mendeteksi keberadaan direktori `/data` di server target:
 
-| Kondisi di server | Path deployment |
-|-------------------|----------------|
-| Ada folder `/data` | `/data/deployments/` |
-| Tidak ada `/data` | `/deployments/` |
+| Komponen | Jika ada folder `/data` | Jika TIDAK ada `/data` (Default) |
+|---|---|---|
+| **Deployment Root** | `/data/deployments/` | `/deployments/` |
+| **Docker Data-Root** | `/data/docker` | `/var/lib/docker` (default resmi Docker) |
+| **Containerd Root** | `/data/containerd` | `/var/lib/containerd` (default resmi containerd) |
 
-Contoh struktur yang dihasilkan:
+Contoh struktur direktori deployment yang dihasilkan:
 
 ```
 /data/deployments/
@@ -844,7 +849,7 @@ ssh ubuntu@192.168.100.1
 # Cek timezone
 timedatectl
 
-# Cek docker
+# Cek docker root dir (akan menampilkan /data/docker jika ada /data, atau /var/lib/docker jika tidak ada /data)
 docker info | grep "Docker Root Dir"
 
 # Cek GPU via docker

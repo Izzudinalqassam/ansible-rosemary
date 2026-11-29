@@ -60,3 +60,18 @@ Path `/root/docker` dan `/root/containerd` bukan default yang benar.
 ### Verifikasi
 - Tidak ada sisa referensi `/root/docker` atau `/root/containerd` di project
 - Syntax-check Ansible tetap lulus
+
+---
+
+## Update Dokumentasi README.md
+
+### Tujuan
+Menyelaraskan dokumentasi `README.md` dengan konfigurasi data-root Docker/containerd yang baru diupdate.
+
+### Perubahan
+- `README.md` — Menambahkan baris konfigurasi `docker_root_if_data_exists`, `docker_root_if_no_data`, `containerd_root_if_data_exists`, dan `containerd_root_if_no_data` pada tabel variables.
+- `README.md` — Memperjelas tabel matriks "Lokasi Deployment di Server" untuk memuat Deployment Root, Docker Data-Root, dan Containerd Root.
+- `README.md` — Mengupdate catatan verifikasi manual Docker root dir pada section Troubleshooting.
+
+### Verifikasi
+- Tampilan dan struktur Markdown pada README.md valid dan konsisten.
