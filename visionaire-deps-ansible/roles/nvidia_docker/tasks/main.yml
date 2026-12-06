@@ -1,92 +1,149 @@
 ---
 # =====================================================================
-# STEP 3: Install nvidia-docker2 (skip otomatis kalau server tidak ada GPU)
+# Tujuan: Install NVIDIA Container Toolkit + daftarkan runtime "nvidia" ke Docker
+#         (pengganti nvidia-docker2 / repo nvidia-docker yang sudah deprecated)
+# Caller: playbooks/install-dependencies.yml (Play 3), setelah role docker
+# Dependensi: role gpu_facts (meta), repo nvidia.github.io/libnvidia-container,
+#             template roles/docker/templates/daemon.json.j2
+# Main Functions: bersihkan repo lama -> pasang repo toolkit -> install
+#                 -> render daemon.json (runtime nvidia) -> restart bila berubah -> smoke test
+# Side Effects: apt install, tulis /etc/apt/sources.list.d/nvidia-container-toolkit.list,
+#               hapus /etc/apt/sources.list.d/nvidia-docker.list (repo lama),
+#               tulis /etc/docker/daemon.json, restart docker (hanya jika berubah)
+#
+# Kenapa ganti dari nvidia-docker2?
+#   Repo nvidia.github.io/nvidia-docker sudah deprecated & tidak ada list untuk
+#   Ubuntu 24.04. Repo libnvidia-container/stable/deb bersifat generik (semua
+#   versi Ubuntu). Runtime "nvidia" di daemon.json tetap sama, jadi compose
+#   yang pakai `runtime: nvidia` tetap jalan.
+# Server tanpa GPU: semua langkah di-skip otomatis.
 # =====================================================================
 
-- name: Cek ulang apakah GPU NVIDIA ada di server ini
-  ansible.builtin.shell: "lspci | grep -i nvidia || true"
-  register: gpu_check_nd
-  changed_when: false
+- name: NVIDIA Container Toolkit (hanya server dengan GPU)
+  when: has_nvidia_gpu | bool
+  block:
+    - name: Set arsitektur apt (amd64 / arm64)
+      ansible.builtin.set_fact:
+        nvidia_apt_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_architecture] | default('amd64') }}"
 
-- name: Ambil os-release ID + VERSION_ID untuk repo nvidia-docker
-  ansible.builtin.shell: ". /etc/os-release; echo ${ID}${VERSION_ID}"
-  register: distribution_id
-  changed_when: false
-  when: gpu_check_nd.stdout != ""
+    - name: Hapus repo nvidia-docker lama (deprecated, bisa berisi file rusak dari versi sebelumnya)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/apt/sources.list.d/nvidia-docker.list
+        - /etc/apt/keyrings/nvidia-docker.gpg
+      register: nvidia_legacy_cleanup
 
-- name: Buat direktori keyrings untuk GPG key nvidia-docker
-  ansible.builtin.file:
-    path: /etc/apt/keyrings
-    state: directory
-    mode: "0755"
-  when: gpu_check_nd.stdout != ""
+    # Setup manual dari docs NVIDIA (signed-by berbeda) -> "Conflicting values for Signed-By"
+    - name: Cari definisi repo libnvidia-container lain yang bisa bentrok
+      ansible.builtin.find:
+        paths: /etc/apt/sources.list.d
+        patterns: ["*.list", "*.sources"]
+        contains: 'nvidia\.github\.io/libnvidia-container'
+      register: nvidia_repo_files
 
-- name: Download & pasang GPG key nvidia-docker (modern, tanpa apt-key)
-  ansible.builtin.shell: |
-    curl -fsSL https://nvidia.github.io/nvidia-docker/gpgkey | gpg --dearmor -o /etc/apt/keyrings/nvidia-docker.gpg
-  args:
-    creates: /etc/apt/keyrings/nvidia-docker.gpg
-  when: gpu_check_nd.stdout != ""
+    - name: Hapus repo libnvidia-container duplikat (selain milik playbook ini)
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ nvidia_repo_files.files | rejectattr('path', 'equalto', '/etc/apt/sources.list.d/nvidia-container-toolkit.list') | list }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: nvidia_repo_cleanup
 
-- name: Tambahkan repository list nvidia-docker (signed-by GPG key baru)
-  ansible.builtin.shell: |
-    curl -fsSL https://nvidia.github.io/nvidia-docker/{{ distribution_id.stdout }}/nvidia-docker.list \
-      | sed 's|deb |deb [signed-by=/etc/apt/keyrings/nvidia-docker.gpg] |g' \
-      > /etc/apt/sources.list.d/nvidia-docker.list
-  args:
-    creates: /etc/apt/sources.list.d/nvidia-docker.list
-  when: gpu_check_nd.stdout != ""
+    - name: Buat direktori keyrings
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
 
-- name: Update apt cache setelah tambah repo nvidia-docker
-  ansible.builtin.apt:
-    update_cache: yes
-  when: gpu_check_nd.stdout != ""
+    - name: Download GPG key NVIDIA Container Toolkit
+      ansible.builtin.get_url:
+        url: https://nvidia.github.io/libnvidia-container/gpgkey
+        dest: /etc/apt/keyrings/nvidia-container-toolkit.asc
+        mode: "0644"
+        force: false
+      register: nvidia_gpg
+      until: nvidia_gpg is succeeded
+      retries: "{{ download_retries }}"
+      delay: "{{ download_retry_delay }}"
 
-- name: Install nvidia-docker2
-  ansible.builtin.apt:
-    name: nvidia-docker2
-    state: present
-  when: gpu_check_nd.stdout != ""
+    - name: Tulis repository NVIDIA Container Toolkit (stable)
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/nvidia-container-toolkit.list
+        content: "deb [signed-by=/etc/apt/keyrings/nvidia-container-toolkit.asc] https://nvidia.github.io/libnvidia-container/stable/deb/{{ nvidia_apt_arch }} /\n"
+        mode: "0644"
+      register: nvidia_repo
 
-- name: Pastikan docker_data_root sudah ada nilainya (jaga-jaga kalau role docker belum jalan di play ini)
-  ansible.builtin.stat:
-    path: /data
-  register: data_folder_check_nd
-  when: docker_data_root is not defined
+    - name: Update apt cache setelah repo NVIDIA berubah
+      ansible.builtin.apt:
+        update_cache: yes
+      when: nvidia_repo is changed or nvidia_repo_cleanup is changed or nvidia_legacy_cleanup is changed
+      register: nvidia_apt_update
+      until: nvidia_apt_update is succeeded
+      retries: "{{ download_retries }}"
+      delay: "{{ download_retry_delay }}"
 
-- name: Set docker_data_root fallback kalau belum ke-set
-  ansible.builtin.set_fact:
-    docker_data_root: "{{ docker_root_if_data_exists if data_folder_check_nd.stat.exists else docker_root_if_no_data }}"
-  when: docker_data_root is not defined
+    - name: Install nvidia-container-toolkit
+      ansible.builtin.apt:
+        name: nvidia-container-toolkit
+        state: present
+      register: nvidia_toolkit_install
+      until: nvidia_toolkit_install is succeeded
+      retries: "{{ download_retries }}"
+      delay: "{{ download_retry_delay }}"
 
-- name: Template ulang daemon.json final (data-root + runtime nvidia digabung)
-  ansible.builtin.template:
-    src: "{{ role_path }}/../docker/templates/daemon.json.j2"
-    dest: /etc/docker/daemon.json
-    mode: "0644"
-    backup: yes
-  vars:
-    with_nvidia_runtime: true
-  when: gpu_check_nd.stdout != ""
+    # Fallback kalau role docker tidak jalan di play yang sama
+    - name: Ambil data-root docker aktif (fallback)
+      ansible.builtin.command: docker info --format '{% raw %}{{.DockerRootDir}}{% endraw %}'
+      register: nvidia_docker_root_probe
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: docker_data_root is not defined
 
-- name: Restart docker daemon supaya runtime nvidia aktif
-  ansible.builtin.service:
-    name: docker
-    state: restarted
-  when: gpu_check_nd.stdout != ""
+    - name: Set docker_data_root fallback
+      ansible.builtin.set_fact:
+        docker_data_root: "{{ nvidia_docker_root_probe.stdout | trim if nvidia_docker_root_probe.rc == 0 else docker_root_if_no_data }}"
+      when: docker_data_root is not defined
 
-- name: Test GPU bisa diakses lewat docker (nvidia-smi via container)
-  ansible.builtin.command: docker run --rm --gpus all nvidia/cuda:11.6.2-base-ubuntu20.04 nvidia-smi
-  register: nvidia_smi_test
-  changed_when: false
-  ignore_errors: true
-  when: gpu_check_nd.stdout != ""
+    - name: Render daemon.json final (data-root + runtime nvidia)
+      ansible.builtin.template:
+        src: "{{ role_path }}/../docker/templates/daemon.json.j2"
+        dest: /etc/docker/daemon.json
+        mode: "0644"
+        backup: yes
+      vars:
+        with_nvidia_runtime: true
+      register: nvidia_daemon_cfg
 
-- name: Tampilkan hasil test GPU di docker
+    - name: Restart docker supaya runtime nvidia aktif
+      ansible.builtin.service:
+        name: docker
+        state: restarted
+      when: nvidia_daemon_cfg is changed
+
+    - name: Smoke test GPU lewat docker (nvidia-smi di container)
+      ansible.builtin.command: >-
+        docker run --rm --gpus all -e NVIDIA_DISABLE_REQUIRE=1 {{ nvidia_test_image }} nvidia-smi -L
+      register: nvidia_smi_test
+      changed_when: false
+      failed_when: false
+      when: docker_smoke_test | bool
+
+    - name: Tampilkan hasil smoke test GPU di docker
+      ansible.builtin.debug:
+        msg: >-
+          {{ ('✅ GPU via docker OK: ' ~ (nvidia_smi_test.stdout_lines | join(' | ')))
+             if (nvidia_smi_test.rc | default(1)) == 0
+             else ('⚠️  GPU via docker GAGAL (cek driver/reboot, internet, atau rate limit Docker Hub): '
+                   ~ ((nvidia_smi_test.stderr | default('')) | truncate(300))) }}
+      when:
+        - docker_smoke_test | bool
+        - nvidia_smi_test.rc is defined
+
+- name: Info server tanpa GPU (NVIDIA Container Toolkit di-skip)
   ansible.builtin.debug:
-    msg: "{{ 'GPU via docker OK - nvidia-smi berhasil.' if (nvidia_smi_test is defined and nvidia_smi_test.rc == 0) else 'Info: skip test GPU (tidak ada GPU) atau perlu dicek manual.' }}"
-
-- name: Info kalau server ini tidak ada GPU (nvidia-docker2 di-skip)
-  ansible.builtin.debug:
-    msg: "Server ini tidak terdeteksi GPU NVIDIA, instalasi nvidia-docker2 di-skip."
-  when: gpu_check_nd.stdout == ""
+    msg: "Server ini tidak terdeteksi GPU NVIDIA, instalasi NVIDIA Container Toolkit di-skip."
+  when: not has_nvidia_gpu | bool

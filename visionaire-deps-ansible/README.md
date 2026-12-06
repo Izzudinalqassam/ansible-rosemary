@@ -150,6 +150,14 @@ File: `inventory/group_vars/all.yml`
 | `deploy_root_if_data_exists` | Path deployment jika `/data` ada | `"/data/deployments"` |
 | `deploy_root_if_no_data` | Path deployment jika `/data` tidak ada | `"/deployments"` |
 | `mandatory_services` | Service yang selalu di-deploy | `[database, dashboard]` |
+| `apt_lock_timeout` | Batas tunggu lock `apt`/`dpkg` (detik) | `600` |
+| `download_retries` | Jumlah retry download/apt saat error jaringan | `5` |
+| `nvidia_driver_version` | Pin versi driver NVIDIA untuk fleet (kosong = auto) | `""` |
+| `nvidia_driver_flavor` | Varian kernel module (`auto` / `open` / `proprietary`) | `"auto"` |
+| `reboot_on_pending_reboot` | Reboot jika `/var/run/reboot-required` bukan dari NVIDIA | `false` |
+| `docker_relocate_existing` | Pindah data-root meski sudah ada image/container | `false` |
+| `docker_smoke_test` | Test `docker run` (`false` jika di belakang 1 IP NAT) | `true` |
+| `verify_report_dir` | Folder output laporan CSV fleet di control node | `"reports"` |
 
 **Kalau pakai SSH key** (bukan password):
 
@@ -183,12 +191,13 @@ visionaire-deps-ansible/
 │
 ├── roles/                         # Logic Ansible (tidak perlu diedit)
 │   ├── set_timezone/              #   Set timezone Asia/Jakarta
+│   ├── gpu_facts/                 #   Deteksi GPU NVIDIA via sysfs
 │   ├── nvidia_driver/             #   Install NVIDIA driver + reboot
 │   ├── docker/                    #   Install Docker CE + atur data-root
 │   │   └── templates/daemon.json.j2
-│   ├── nvidia_docker/             #   Install nvidia-docker2
+│   ├── nvidia_docker/             #   Install NVIDIA Container Toolkit (pengganti nvidia-docker2)
 │   ├── docker_compose/            #   Install docker-compose
-│   ├── verify_deps/               #   Verifikasi dependency
+│   ├── verify_deps/               #   Verifikasi dependency + CSV fleet report
 │   ├── init_folders/              #   Buat folder + docker network/volume
 │   └── init_services/             #   Copy compose + replace IP
 │       ├── defaults/main.yml
@@ -199,6 +208,10 @@ visionaire-deps-ansible/
 │           ├── docker_prerequisites.yml
 │           ├── copy_services.yml
 │           └── replace_ip.yml
+│
+├── logs/                          # Log run Ansible (ansible.log)
+├── reports/                       # Laporan verifikasi CSV per fleet run
+├── retry/                         # Daftar host gagal (*.retry)
 │
 └── compose-examples/              # Template docker-compose per service
     ├── database/
@@ -283,9 +296,9 @@ Status  : ✅ Sudah benar, tidak ada perubahan
 - Ingin memastikan semua dependency terpasang.
 
 **Apa yang dilakukan:**
-1. Bootstrap Python3 (untuk server fresh install)
-2. Install NVIDIA Driver (versi recommended, auto-detect) + reboot otomatis
-3. Install Docker CE, nvidia-docker2, docker-compose v1.29.2
+1. Bootstrap Python3 (untuk server fresh install) + tunggu `cloud-init` (maks 300s)
+2. Install NVIDIA Driver (versi `nvidia_driver_version` atau recommended) + reboot otomatis jika perlu
+3. Install Docker CE, NVIDIA Container Toolkit (`nvidia-container-toolkit`), dan docker-compose v1.29.2
 
 **Prasyarat:**
 - Server sudah bisa diakses via SSH
@@ -303,21 +316,29 @@ ansible-playbook playbooks/install-dependencies.yml --limit 192.168.100.1
 # Beberapa server
 ansible-playbook playbooks/install-dependencies.yml --limit "192.168.100.1,192.168.100.2"
 
+# Ulangi khusus host yang gagal sebelumnya
+ansible-playbook playbooks/install-dependencies.yml --limit @retry/install-dependencies.retry
+
 # Dry run (tanpa eksekusi, lihat apa yang akan berubah)
 ansible-playbook playbooks/install-dependencies.yml --check --diff
 ```
 
+**Tips rollout 100 server:**
+- Uji canary di 1–5 server terlebih dahulu (`--limit`) sebelum menjalankan ke seluruh fleet.
+- Set `docker_smoke_test: false` di `group_vars/all.yml` jika 100 server berada di belakang 1 IP NAT untuk menghindari rate limit Docker Hub.
+- Isi `nvidia_driver_version` (misal `"550"`) jika ingin semua server GPU memakai versi driver yang seragam.
+
 **Output yang diharapkan:**
 - NVIDIA driver terinstall (atau di-skip jika tidak ada GPU)
-- Docker CE aktif dan running
-- nvidia-docker2 terinstall (atau di-skip jika tidak ada GPU)
+- Docker CE aktif dan running (data-root di `/data/docker` jika `/data` ada)
+- NVIDIA Container Toolkit (`nvidia-container-toolkit`) terinstall & runtime `nvidia` terdaftar (atau di-skip jika tidak ada GPU)
 - docker-compose terinstall di `/usr/local/bin/docker-compose`
 
 ---
 
 ### 3. `verify-dependencies.yml`
 
-**Tujuan:** Verifikasi semua dependency sudah terinstall dengan benar.
+**Tujuan:** Verifikasi semua dependency sudah terinstall dengan benar dan menghasilkan ringkasan fleet CSV.
 
 **Kapan digunakan:**
 - Setelah menjalankan `install-dependencies.yml`
@@ -333,7 +354,7 @@ ansible-playbook playbooks/install-dependencies.yml --check --diff
 | Docker service | `systemctl is-active docker` | Tidak aktif |
 | docker-compose | `docker-compose --version` | Tidak terinstall / versi salah |
 | NVIDIA Driver | `nvidia-smi` | Error (hanya jika ada GPU) |
-| NVIDIA Runtime | `docker info \| grep nvidia` | Tidak terdaftar (hanya jika ada GPU) |
+| NVIDIA Runtime | `docker info --format '{{json .Runtimes}}'` | Tidak terdaftar (hanya jika ada GPU) |
 
 **Prasyarat:**
 - Sudah menjalankan `install-dependencies.yml` (atau install manual)
@@ -355,15 +376,17 @@ Jika semua OK:
 HASIL VERIFIKASI DEPENDENCIES — 192.168.100.1
 ====================================================
 Python3        : ✅ OK
-Docker         : ✅ OK
+Docker         : ✅ Docker version ...
 Docker Service : ✅ aktif
+Docker Root    : /data/docker
 docker-compose : ✅ OK
-NVIDIA Driver  : ✅ OK
+GPU NVIDIA     : 1 unit
+NVIDIA Driver  : ✅ 550.xx
 NVIDIA Runtime : ✅ OK
 ====================================================
 ```
 
-Jika ada yang gagal — proses dihentikan dengan pesan error yang jelas.
+Selain output per host, control node juga mencetak ringkasan fleet (`OK / FAILED / UNREACHABLE`) dan menyimpan laporan CSV di `reports/verify-<timestamp>.csv`. Jika ada host yang gagal, hanya host tersebut yang dihentikan dan tercatat di `retry/verify-dependencies.retry`.
 
 ---
 

@@ -1,14 +1,18 @@
 ---
 # =====================================================================
-# Tujuan: Install seluruh dependencies VisionAIre
-# Prasyarat: Server Ubuntu 22.04+ dengan akses SSH
+# Tujuan: Install seluruh dependencies VisionAIre (siap 1 s/d 100+ server)
+# Prasyarat: Server Ubuntu 22.04 / 24.04 dengan akses SSH + sudo
 # Jalankan: ansible-playbook playbooks/install-dependencies.yml
-# Side Effects: Install packages, reboot server (jika ada NVIDIA driver baru)
+# Ulangi host gagal saja: ansible-playbook playbooks/install-dependencies.yml --limit @retry/install-dependencies.retry
+# Side Effects: Install packages, reboot server (hanya jika driver NVIDIA baru / belum aktif)
 #
 # Urutan:
-#   1. Bootstrap Python3 (untuk server fresh)
-#   2. Install NVIDIA Driver + reboot otomatis
-#   3. Install Docker CE + nvidia-docker2 + docker-compose
+#   1. Bootstrap Python3 (untuk server fresh) + tunggu cloud-init
+#   2. Install NVIDIA Driver + reboot otomatis (skip di server CPU-only)
+#   3. Install Docker CE + NVIDIA Container Toolkit + docker-compose
+#
+# Catatan fleet: host yang gagal dikeluarkan dari play berikutnya, host lain tetap
+# lanjut. Paralelisme diatur oleh `forks` di ansible.cfg.
 # =====================================================================
 
 # --- Bootstrap Python ---
@@ -18,13 +22,20 @@
   become: true
   tags: [deps]
   tasks:
-    - name: Cek apakah python3 sudah ada
-      ansible.builtin.raw: which python3 || echo "NOT_FOUND"
-      register: python3_check
+    - name: Tunggu cloud-init selesai (kalau ada) supaya apt tidak bentrok
+      ansible.builtin.raw: "command -v cloud-init >/dev/null 2>&1 && timeout 300 cloud-init status --wait >/dev/null 2>&1; true"
       changed_when: false
 
-    - name: Install python3 kalau belum ada (pakai raw, tanpa perlu python dulu)
-      ansible.builtin.raw: apt-get update && apt-get install -y python3 python3-apt
+    - name: Cek apakah python3 sudah ada
+      ansible.builtin.raw: command -v python3 || echo "NOT_FOUND"
+      register: python3_check
+      changed_when: false
+      check_mode: false
+
+    - name: Install python3 kalau belum ada (raw, tunggu lock apt maks apt_lock_timeout)
+      ansible.builtin.raw: >-
+        apt-get -o DPkg::Lock::Timeout={{ apt_lock_timeout }} update &&
+        DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout={{ apt_lock_timeout }} install -y python3 python3-apt
       when: "'NOT_FOUND' in python3_check.stdout"
 
 # --- NVIDIA Driver + Reboot ---
@@ -33,15 +44,21 @@
   become: true
   gather_facts: true
   tags: [deps]
+  module_defaults:
+    ansible.builtin.apt:
+      lock_timeout: "{{ apt_lock_timeout }}"
   roles:
     - nvidia_driver
 
 # --- Docker Stack ---
-- name: "[3/3] Install Docker Stack (docker-ce, nvidia-docker2, docker-compose)"
+- name: "[3/3] Install Docker Stack (docker-ce, nvidia-container-toolkit, docker-compose)"
   hosts: visionaire_servers
   become: true
   gather_facts: true
   tags: [deps]
+  module_defaults:
+    ansible.builtin.apt:
+      lock_timeout: "{{ apt_lock_timeout }}"
   roles:
     - docker
     - nvidia_docker

@@ -1,27 +1,45 @@
 ---
 # =====================================================================
-# STEP 4: Install docker-compose (versi: {{ docker_compose_version }})
+# Tujuan: Install docker-compose standalone (versi: docker_compose_version)
+# Caller: playbooks/install-dependencies.yml (Play 3), setelah role nvidia_docker
+# Dependensi: docker_compose_download_url (GitHub / mirror), docker_compose_checksum
+# Main Functions: cek versi -> download (force, checksum, retry) -> symlink -> verifikasi
+# Side Effects: tulis /usr/local/bin/docker-compose & symlink /usr/bin/docker-compose
 # =====================================================================
 
 - name: Cek versi docker-compose yang sudah terpasang (kalau ada)
-  ansible.builtin.command: docker-compose --version
+  ansible.builtin.command: /usr/local/bin/docker-compose --version
   register: compose_check
   changed_when: false
   failed_when: false
+  check_mode: false
 
+- name: Set kebutuhan download docker-compose
+  ansible.builtin.set_fact:
+    compose_needs_download: "{{ compose_check.rc != 0 or (docker_compose_version not in (compose_check.stdout | default(''))) }}"
+
+# force: true WAJIB -> tanpa ini, kalau /usr/local/bin/docker-compose versi lain sudah ada,
+# get_url menganggap "file sudah ada" dan TIDAK mengganti binary-nya.
 - name: Download docker-compose {{ docker_compose_version }}
   ansible.builtin.get_url:
-    url: "https://github.com/docker/compose/releases/download/{{ docker_compose_version }}/docker-compose-{{ ansible_system }}-{{ ansible_userspace_architecture }}"
+    url: "{{ docker_compose_download_url }}"
     dest: /usr/local/bin/docker-compose
     mode: "0755"
-  when: >
-    compose_check.rc != 0 or
-    (docker_compose_version not in compose_check.stdout)
+    force: true
+    checksum: "{{ docker_compose_checksum | default(omit, true) }}"
+    timeout: 60
+  register: compose_download
+  until: compose_download is succeeded
+  retries: "{{ download_retries }}"
+  delay: "{{ download_retry_delay }}"
+  when: compose_needs_download | bool
 
 - name: Pastikan docker-compose bisa dieksekusi
   ansible.builtin.file:
     path: /usr/local/bin/docker-compose
     mode: "0755"
+  # --check di server fresh: binary belum benar-benar di-download
+  when: not (ansible_check_mode and compose_needs_download | bool)
 
 - name: Buat symlink ke /usr/bin (jaga-jaga kalau /usr/local/bin belum ke-PATH)
   ansible.builtin.file:
@@ -34,7 +52,9 @@
   ansible.builtin.command: docker-compose --version
   register: compose_final_check
   changed_when: false
+  check_mode: false
+  when: not (ansible_check_mode and compose_needs_download | bool)
 
 - name: Tampilkan versi docker-compose terpasang
   ansible.builtin.debug:
-    msg: "docker-compose terpasang: {{ compose_final_check.stdout }}"
+    msg: "docker-compose terpasang: {{ compose_final_check.stdout | default('(check mode — belum di-download)') }}"

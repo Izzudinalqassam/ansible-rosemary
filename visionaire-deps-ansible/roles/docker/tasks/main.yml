@@ -1,50 +1,91 @@
 ---
 # =====================================================================
-# STEP 2: Install Docker CE + atur docker & containerd root dir (/data atau default)
-# Aturan: kalau /data ada        → /data/docker & /data/containerd
-#         kalau /data tidak ada  → /var/lib/docker & /var/lib/containerd (default Docker/containerd)
+# Tujuan: Install Docker CE + atur docker & containerd data-root (/data atau default)
+# Caller: playbooks/install-dependencies.yml (Play 3)
+# Dependensi: repo download.docker.com, template daemon.json.j2
+# Main Functions: setup repo -> install docker -> tentukan data-root -> config containerd
+#                 & daemon.json -> restart HANYA kalau config berubah -> smoke test
+# Side Effects: apt install, tulis /etc/apt/sources.list.d/docker.list,
+#               /etc/containerd/config.toml, /etc/docker/daemon.json, restart service
+#
+# Aturan data-root:
+#   /data ada       -> /data/docker & /data/containerd
+#   /data tidak ada -> /var/lib/docker & /var/lib/containerd (default)
+#   Docker sudah punya image/container/volume di root lain -> root lama DIPERTAHANKAN
+#   (kecuali docker_relocate_existing=true), supaya data produksi tidak "hilang".
+#
+# Idempotent: run ulang TIDAK me-restart docker/containerd kalau config tidak berubah
+# (aman dijalankan ulang di server yang sudah running container).
 # =====================================================================
 
-- name: Update apt package index
-  ansible.builtin.apt:
-    update_cache: yes
-    cache_valid_time: 3600
+- name: Set arsitektur apt (amd64 / arm64)
+  ansible.builtin.set_fact:
+    docker_apt_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_architecture] | default('amd64') }}"
 
-- name: Install dependencies untuk Docker repo
+- name: Install prasyarat repo Docker
   ansible.builtin.apt:
     name:
-      - apt-transport-https
       - ca-certificates
       - curl
-      - gnupg-agent
-      - software-properties-common
+      - gnupg
     state: present
+    update_cache: yes
+    cache_valid_time: 3600
+  register: docker_prereq
+  until: docker_prereq is succeeded
+  retries: "{{ download_retries }}"
+  delay: "{{ download_retry_delay }}"
 
-- name: Cek apakah docker sudah pernah ke-install
-  ansible.builtin.command: which docker
-  register: docker_installed_check
-  changed_when: false
-  failed_when: false
-
-- name: Buat direktori keyrings untuk GPG key docker
+- name: Buat direktori keyrings untuk GPG key
   ansible.builtin.file:
     path: /etc/apt/keyrings
     state: directory
     mode: "0755"
 
-- name: Download & pasang Docker official GPG key
+- name: Download Docker official GPG key
   ansible.builtin.get_url:
     url: https://download.docker.com/linux/ubuntu/gpg
     dest: /etc/apt/keyrings/docker.asc
     mode: "0644"
     force: false
+  register: docker_gpg
+  until: docker_gpg is succeeded
+  retries: "{{ download_retries }}"
+  delay: "{{ download_retry_delay }}"
 
-- name: Tambahkan repository docker-ce (stable)
-  ansible.builtin.apt_repository:
-    repo: "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
-    state: present
-    filename: docker
+# Repo docker dari setup lain (signed-by berbeda) bikin `apt update` error:
+# "Conflicting values set for option Signed-By". Bersihkan dulu, sisakan milik kita.
+- name: Cari definisi repo docker lain yang bisa bentrok
+  ansible.builtin.find:
+    paths: /etc/apt/sources.list.d
+    patterns: ["*.list", "*.sources"]
+    contains: 'download\.docker\.com'
+  register: docker_repo_files
+
+- name: Hapus repo docker duplikat (selain docker.list milik playbook ini)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ docker_repo_files.files | rejectattr('path', 'equalto', '/etc/apt/sources.list.d/docker.list') | list }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: docker_repo_cleanup
+
+- name: Tulis repository docker-ce (stable)
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/docker.list
+    content: "deb [arch={{ docker_apt_arch }} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable\n"
+    mode: "0644"
+  register: docker_repo
+
+- name: Update apt cache setelah repo docker berubah
+  ansible.builtin.apt:
     update_cache: yes
+  when: docker_repo is changed or docker_repo_cleanup is changed
+  register: docker_apt_update
+  until: docker_apt_update is succeeded
+  retries: "{{ download_retries }}"
+  delay: "{{ download_retry_delay }}"
 
 - name: Install Docker Engine (docker-ce, docker-ce-cli, containerd.io)
   ansible.builtin.apt:
@@ -53,44 +94,79 @@
       - docker-ce-cli
       - containerd.io
     state: present
-    update_cache: yes
+  register: docker_install
+  until: docker_install is succeeded
+  retries: "{{ download_retries }}"
+  delay: "{{ download_retry_delay }}"
 
-- name: Stop containerd & docker sebelum atur data-root (wajib, agar daemon.json baru kepake)
-  ansible.builtin.service:
-    name: "{{ item }}"
-    state: stopped
-  loop:
-    - docker
-    - containerd
-  failed_when: false  # tidak error kalau service belum jalan (fresh install)
-
+# ── Tentukan data-root ─────────────────────────────────────────────────────
 - name: Cek apakah folder /data ada di server ini
   ansible.builtin.stat:
     path: /data
   register: data_folder_check
 
-- name: Set docker_data_root sesuai kondisi server (/data kalau ada, /root kalau tidak)
+- name: Cek data-root docker yang sedang dipakai
+  ansible.builtin.command: docker info --format '{% raw %}{{.DockerRootDir}}{% endraw %}'
+  register: docker_root_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Hitung image/container/volume yang sudah ada di docker
+  ansible.builtin.shell: |
+    i=$(docker images -aq 2>/dev/null | wc -l)
+    c=$(docker ps -aq 2>/dev/null | wc -l)
+    v=$(docker volume ls -q 2>/dev/null | wc -l)
+    echo $((i + c + v))
+  register: docker_existing_objects
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Set data-root target
   ansible.builtin.set_fact:
-    docker_data_root: "{{ docker_root_if_data_exists if data_folder_check.stat.exists else docker_root_if_no_data }}"
+    docker_desired_root: "{{ docker_root_if_data_exists if data_folder_check.stat.exists else docker_root_if_no_data }}"
     containerd_data_root: "{{ containerd_root_if_data_exists if data_folder_check.stat.exists else containerd_root_if_no_data }}"
+    docker_current_root: "{{ (docker_root_probe.stdout | trim) if docker_root_probe.rc == 0 else '' }}"
+
+- name: Putuskan pindah data-root atau pertahankan yang lama
+  ansible.builtin.set_fact:
+    docker_keep_current_root: >-
+      {{ docker_current_root != ''
+         and docker_current_root != docker_desired_root
+         and (docker_existing_objects.stdout | default('0') | trim | int) > 0
+         and not (docker_relocate_existing | default(false) | bool) }}
+
+- name: Set docker_data_root final
+  ansible.builtin.set_fact:
+    docker_data_root: "{{ docker_current_root if docker_keep_current_root | bool else docker_desired_root }}"
 
 - name: Tampilkan lokasi data-root yang dipakai
   ansible.builtin.debug:
     msg:
       - "Docker data-root     : {{ docker_data_root }}"
-      - "Containerd data-root : {{ containerd_data_root }}"
+      - "Containerd data-root : {{ containerd_data_root if not docker_keep_current_root | bool else '(tidak diubah)' }}"
 
-- name: Buat direktori untuk docker data-root
+- name: PERINGATAN — data-root lama dipertahankan
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  Docker di {{ inventory_hostname }} sudah punya {{ docker_existing_objects.stdout | trim }} object
+      di {{ docker_current_root }} (target: {{ docker_desired_root }}). Data-root TIDAK dipindah agar
+      image/container/volume tidak hilang. Migrasi manual lalu set docker_relocate_existing=true bila perlu.
+  when: docker_keep_current_root | bool
+
+- name: Buat direktori docker data-root
   ansible.builtin.file:
     path: "{{ docker_data_root }}"
     state: directory
     mode: "0711"
 
-- name: Buat direktori untuk containerd data-root
+- name: Buat direktori containerd data-root
   ansible.builtin.file:
     path: "{{ containerd_data_root }}"
     state: directory
     mode: "0711"
+  when: not docker_keep_current_root | bool
 
 # ── Konfigurasi containerd ─────────────────────────────────────────────────
 - name: Buat direktori /etc/containerd
@@ -100,21 +176,39 @@
     mode: "0755"
 
 - name: Generate default containerd config (kalau belum ada)
-  ansible.builtin.shell: |
-    containerd config default > /etc/containerd/config.toml
+  ansible.builtin.shell: containerd config default > /etc/containerd/config.toml
   args:
     creates: /etc/containerd/config.toml
 
+# Paket containerd.io dari Docker sudah membawa config.toml pendek dengan baris
+# `#root = "/var/lib/containerd"` (dikomentari) -> regex lama `^root =` tidak match
+# dan data-root containerd tidak pernah pindah. lineinfile ini menangani:
+#   - `root = "..."`  (config penuh, v2)   - `root = '...'` (containerd 2.x, v3)
+#   - `#root = ...`   (config bawaan containerd.io)
+#   - tidak ada sama sekali -> disisipkan di baris paling atas (top-level TOML)
+# Key nested (`Root = ...`, `root_path`, `runtime_root`) tidak ikut kena.
 - name: Set containerd root ke lokasi yang benar
-  ansible.builtin.replace:
+  ansible.builtin.lineinfile:
     path: /etc/containerd/config.toml
-    regexp: '^root\s*=\s*".*"'
-    replace: 'root = "{{ containerd_data_root }}"'
+    regexp: '^(?:#\s*)?root\s*='
+    line: 'root = "{{ containerd_data_root }}"'
+    insertbefore: BOF
+    firstmatch: true
+    backup: yes
+  register: containerd_cfg
+  when: not docker_keep_current_root | bool
 
-- name: Restart containerd dengan data-root baru
+- name: Restart containerd (config berubah)
   ansible.builtin.service:
     name: containerd
     state: restarted
+    enabled: yes
+  when: containerd_cfg is changed
+
+- name: Pastikan containerd aktif & enabled
+  ansible.builtin.service:
+    name: containerd
+    state: started
     enabled: yes
 
 # ── Konfigurasi docker daemon ──────────────────────────────────────────────
@@ -124,33 +218,66 @@
     state: directory
     mode: "0755"
 
-- name: Template awal daemon.json (data-root saja, runtime nvidia menyusul)
+# Kalau nvidia-container-runtime sudah ada (run ulang di server GPU), runtime nvidia
+# langsung ikut dirender -> isi daemon.json sama dengan hasil role nvidia_docker,
+# jadi tidak bolak-balik berubah & tidak restart docker 2x tiap run.
+- name: Cek binary nvidia-container-runtime
+  ansible.builtin.stat:
+    path: /usr/bin/nvidia-container-runtime
+  register: nvidia_runtime_bin
+
+- name: Render daemon.json
   ansible.builtin.template:
     src: daemon.json.j2
     dest: /etc/docker/daemon.json
     mode: "0644"
     backup: yes
   vars:
-    with_nvidia_runtime: false
+    with_nvidia_runtime: "{{ nvidia_runtime_bin.stat.exists }}"
+  register: docker_daemon_cfg
 
-- name: Restart docker dengan data-root baru (restarted agar daemon.json benar-benar kepake)
+- name: Restart docker (daemon.json / containerd berubah)
   ansible.builtin.service:
     name: docker
     state: restarted
     enabled: yes
+  when: docker_daemon_cfg is changed or containerd_cfg is changed
 
-- name: Tambahkan user "{{ ansible_user }}" ke group docker (biar bisa jalanin docker tanpa sudo)
+- name: Pastikan docker aktif & enabled
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: yes
+
+- name: Tambahkan user "{{ ansible_user }}" ke group docker (jalankan docker tanpa sudo)
   ansible.builtin.user:
     name: "{{ ansible_user }}"
     groups: docker
     append: yes
 
-- name: Test docker dengan hello-world
-  ansible.builtin.command: docker run --rm hello-world
+- name: Cek data-root docker setelah konfigurasi
+  ansible.builtin.command: docker info --format '{% raw %}{{.DockerRootDir}}{% endraw %}'
+  register: docker_root_after
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Tampilkan data-root aktif
+  ansible.builtin.debug:
+    msg: "{{ '✅' if (docker_root_after.stdout | trim) == docker_data_root else '⚠️ ' }} Docker data-root aktif: {{ docker_root_after.stdout | default('-') | trim }} (target {{ docker_data_root }})"
+
+- name: Smoke test docker (hello-world)
+  ansible.builtin.command: "docker run --rm {{ docker_hello_image }}"
   register: hello_world_test
   changed_when: false
-  ignore_errors: true
+  failed_when: false
+  when: docker_smoke_test | bool
 
-- name: Tampilkan hasil test hello-world
+- name: Tampilkan hasil smoke test docker
   ansible.builtin.debug:
-    msg: "{{ 'Docker OK - hello-world berhasil jalan.' if hello_world_test.rc == 0 else 'PERINGATAN: docker hello-world gagal, cek manual: ' + (hello_world_test.stderr | default('')) }}"
+    msg: >-
+      {{ 'Docker OK - hello-world berhasil jalan.' if hello_world_test.rc == 0
+         else 'PERINGATAN: hello-world gagal (cek internet / rate limit Docker Hub): ' ~ (hello_world_test.stderr | default('') | truncate(300)) }}
+  when:
+    - docker_smoke_test | bool
+    - hello_world_test.rc is defined

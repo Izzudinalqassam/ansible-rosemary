@@ -1,16 +1,13 @@
 ---
 # =====================================================================
-# Tujuan: Verifikasi semua dependencies sudah terinstall dengan benar
-# Caller: site.yml Play 3
-# Dependensi: roles nvidia_driver, docker, nvidia_docker, docker_compose
-# Main Functions: cek python3, docker, docker-compose, nvidia-smi, nvidia runtime
-# Side Effects: None (read-only checks)
+# Tujuan: Verifikasi semua dependencies + laporan ringkas seluruh fleet
+# Caller: playbooks/verify-dependencies.yml (dan full-deploy.yml / site.yml)
+# Dependensi: role gpu_facts (meta), roles nvidia_driver, docker, nvidia_docker, docker_compose
+# Main Functions: cek python3, docker, service, docker-compose, data-root, nvidia-smi,
+#                 runtime nvidia -> tulis CSV report (control node) -> fail per host bermasalah
+# Side Effects: tulis {{ verify_report_dir }}/verify-<timestamp>.csv di control node
+#               (server target: read-only)
 # =====================================================================
-
-- name: Cek apakah GPU NVIDIA ada di server ini
-  ansible.builtin.shell: "lspci | grep -i nvidia || true"
-  register: gpu_present
-  changed_when: false
 
 # --- Jalankan semua pengecekan (tidak langsung fail, dikumpulkan dulu) ---
 
@@ -19,41 +16,55 @@
   register: verify_python3
   changed_when: false
   failed_when: false
+  check_mode: false
 
 - name: "Verifikasi: Docker terinstall"
   ansible.builtin.command: docker --version
   register: verify_docker
   changed_when: false
   failed_when: false
+  check_mode: false
 
 - name: "Verifikasi: Docker service aktif"
   ansible.builtin.command: systemctl is-active docker
   register: verify_docker_service
   changed_when: false
   failed_when: false
+  check_mode: false
+
+- name: "Verifikasi: Docker data-root aktif"
+  ansible.builtin.command: docker info --format '{% raw %}{{.DockerRootDir}}{% endraw %}'
+  register: verify_docker_root
+  changed_when: false
+  failed_when: false
+  check_mode: false
 
 - name: "Verifikasi: docker-compose terinstall"
   ansible.builtin.command: docker-compose --version
   register: verify_compose
   changed_when: false
   failed_when: false
+  check_mode: false
 
 - name: "Verifikasi: docker-compose versi sesuai"
   ansible.builtin.set_fact:
     compose_version_ok: "{{ docker_compose_version in (verify_compose.stdout | default('')) }}"
 
 - name: "Verifikasi: NVIDIA Driver (nvidia-smi)"
-  ansible.builtin.command: nvidia-smi
+  ansible.builtin.command: nvidia-smi --query-gpu=driver_version --format=csv,noheader
   register: verify_nvidia_smi
   changed_when: false
   failed_when: false
-  when: gpu_present.stdout != ""
+  check_mode: false
+  when: has_nvidia_gpu | bool
 
-- name: "Verifikasi: NVIDIA Runtime di Docker"
-  ansible.builtin.shell: "docker info 2>/dev/null | grep -i 'nvidia' || true"
+- name: "Verifikasi: NVIDIA Runtime terdaftar di Docker"
+  ansible.builtin.command: docker info --format '{% raw %}{{json .Runtimes}}{% endraw %}'
   register: verify_nvidia_runtime
   changed_when: false
-  when: gpu_present.stdout != ""
+  failed_when: false
+  check_mode: false
+  when: has_nvidia_gpu | bool
 
 # --- Kumpulkan semua hasil & tampilkan sekaligus ---
 
@@ -63,12 +74,13 @@
       {{
         ([] if verify_python3.rc == 0 else ['Python3 tidak ditemukan']) +
         ([] if verify_docker.rc == 0 else ['Docker tidak terinstall']) +
-        ([] if (verify_docker_service.stdout | default('')) == 'active' else ['Docker service tidak aktif']) +
+        ([] if (verify_docker_service.stdout | default('') | trim) == 'active' else ['Docker service tidak aktif']) +
         ([] if verify_compose.rc == 0 else ['docker-compose tidak terinstall']) +
-        ([] if (compose_version_ok | default(false) | bool) else ['docker-compose versi tidak sesuai (expected: ' + docker_compose_version + ')']) +
-        ([] if (gpu_present.stdout == '' or (verify_nvidia_smi.rc | default(1)) == 0) else ['NVIDIA Driver gagal (nvidia-smi error)']) +
-        ([] if (gpu_present.stdout == '' or 'nvidia' in (verify_nvidia_runtime.stdout | default(''))) else ['NVIDIA Runtime tidak terdaftar di Docker'])
+        ([] if verify_compose.rc != 0 or (compose_version_ok | default(false) | bool) else ['docker-compose versi tidak sesuai (expected ' ~ docker_compose_version ~ ')']) +
+        ([] if (not has_nvidia_gpu | bool) or (verify_nvidia_smi.rc | default(1)) == 0 else ['NVIDIA Driver gagal (nvidia-smi error)']) +
+        ([] if (not has_nvidia_gpu | bool) or ('nvidia' in (verify_nvidia_runtime.stdout | default(''))) else ['NVIDIA Runtime tidak terdaftar di Docker'])
       }}
+    verify_driver_version: "{{ (verify_nvidia_smi.stdout_lines | default([]) | first | default('-')) if (verify_nvidia_smi.rc | default(1)) == 0 else '-' }}"
 
 - name: Tampilkan hasil verifikasi
   ansible.builtin.debug:
@@ -77,17 +89,72 @@
       - "HASIL VERIFIKASI DEPENDENCIES — {{ inventory_hostname }}"
       - "===================================================="
       - "Python3        : {{ '✅ OK' if verify_python3.rc == 0 else '❌ GAGAL' }}"
-      - "Docker         : {{ '✅ OK' if verify_docker.rc == 0 else '❌ GAGAL' }}"
-      - "Docker Service : {{ '✅ aktif' if (verify_docker_service.stdout | default('')) == 'active' else '❌ tidak aktif' }}"
+      - "Docker         : {{ '✅ ' ~ verify_docker.stdout if verify_docker.rc == 0 else '❌ GAGAL' }}"
+      - "Docker Service : {{ '✅ aktif' if (verify_docker_service.stdout | default('') | trim) == 'active' else '❌ tidak aktif' }}"
+      - "Docker Root    : {{ verify_docker_root.stdout | default('-') | trim if verify_docker_root.rc == 0 else '-' }}"
       - "docker-compose : {{ '✅ OK' if verify_compose.rc == 0 and (compose_version_ok | bool) else '❌ GAGAL' }}"
-      - "NVIDIA Driver  : {{ '⏭️  skip (no GPU)' if gpu_present.stdout == '' else ('✅ OK' if (verify_nvidia_smi.rc | default(1)) == 0 else '❌ GAGAL') }}"
-      - "NVIDIA Runtime : {{ '⏭️  skip (no GPU)' if gpu_present.stdout == '' else ('✅ OK' if 'nvidia' in (verify_nvidia_runtime.stdout | default('')) else '❌ GAGAL') }}"
+      - "GPU NVIDIA     : {{ nvidia_gpu_count ~ ' unit' if has_nvidia_gpu | bool else 'tidak ada' }}"
+      - "NVIDIA Driver  : {{ '⏭️  skip (no GPU)' if not has_nvidia_gpu | bool else ('✅ ' ~ verify_driver_version if (verify_nvidia_smi.rc | default(1)) == 0 else '❌ GAGAL') }}"
+      - "NVIDIA Runtime : {{ '⏭️  skip (no GPU)' if not has_nvidia_gpu | bool else ('✅ OK' if 'nvidia' in (verify_nvidia_runtime.stdout | default('')) else '❌ GAGAL') }}"
       - "===================================================="
 
+# --- Laporan seluruh fleet (sekali saja, di control node) ---
+# Strategy linear: task ini jalan setelah SEMUA host selesai task sebelumnya.
+# Host unreachable tidak punya verification_failures -> ditandai UNREACHABLE.
+- name: Laporan fleet (CSV di control node)
+  run_once: true
+  delegate_to: localhost
+  become: false
+  vars:
+    report_ts: "{{ now(fmt='%Y%m%d-%H%M%S') }}"
+  block:
+    - name: Buat folder laporan
+      ansible.builtin.file:
+        path: "{{ verify_report_dir }}"
+        state: directory
+        mode: "0755"
+      check_mode: false
+
+    - name: Hitung ringkasan fleet
+      ansible.builtin.set_fact:
+        fleet_ok: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('verification_failures', 'defined') | selectattr('verification_failures', 'equalto', []) | map(attribute='inventory_hostname') | list }}"
+        fleet_failed: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('verification_failures', 'defined') | rejectattr('verification_failures', 'equalto', []) | map(attribute='inventory_hostname') | list }}"
+        fleet_unreachable: "{{ ansible_play_hosts_all | map('extract', hostvars) | rejectattr('verification_failures', 'defined') | map(attribute='inventory_hostname') | list }}"
+        fleet_report_file: "{{ verify_report_dir }}/verify-{{ report_ts }}.csv"
+
+    - name: Tulis laporan CSV
+      ansible.builtin.copy:
+        dest: "{{ fleet_report_file }}"
+        mode: "0644"
+        content: |
+          host,status,gpu_count,driver,failures
+          {% for h in ansible_play_hosts_all %}
+          {% set hv = hostvars[h] %}
+          {% if hv.verification_failures is not defined %}
+          {{ h }},UNREACHABLE,-,-,"tidak bisa diverifikasi (SSH/sudo gagal)"
+          {% else %}
+          {{ h }},{{ 'OK' if hv.verification_failures | length == 0 else 'FAILED' }},{{ hv.nvidia_gpu_count | default(0) }},{{ hv.verify_driver_version | default('-') }},"{{ hv.verification_failures | join('; ') }}"
+          {% endif %}
+          {% endfor %}
+      check_mode: false
+
+    - name: Ringkasan fleet
+      ansible.builtin.debug:
+        msg:
+          - "===================== RINGKASAN FLEET ====================="
+          - "Total host     : {{ ansible_play_hosts_all | length }}"
+          - "✅ OK          : {{ fleet_ok | length }}"
+          - "❌ FAILED      : {{ fleet_failed | length }} {{ fleet_failed if fleet_failed else '' }}"
+          - "⚠️  UNREACHABLE : {{ fleet_unreachable | length }} {{ fleet_unreachable if fleet_unreachable else '' }}"
+          - "Laporan CSV    : {{ fleet_report_file }}"
+          - "Ulangi host gagal: ansible-playbook playbooks/install-dependencies.yml --limit @retry/verify-dependencies.retry"
+          - "==========================================================="
+
+# --- Stop per host yang bermasalah (host lain tetap lanjut) ---
 - name: "STOP — dependency verification gagal"
   ansible.builtin.fail:
     msg: |
-      ❌ VERIFIKASI GAGAL — proses dihentikan.
+      ❌ VERIFIKASI GAGAL — proses dihentikan untuk host ini.
 
       Dependency yang bermasalah:
       {% for item in verification_failures %}
@@ -95,7 +162,8 @@
       {% endfor %}
 
       Perbaiki dependency di atas, lalu jalankan ulang:
-        ansible-playbook site.yml --tags deps,verify
+        ansible-playbook playbooks/install-dependencies.yml --limit {{ inventory_hostname }}
+        ansible-playbook playbooks/verify-dependencies.yml --limit {{ inventory_hostname }}
   when: verification_failures | length > 0
 
 - name: Semua dependency OK

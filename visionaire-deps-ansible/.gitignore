@@ -1,0 +1,11 @@
+# Credential asli (pakai *.example sebagai template)
+inventory/group_vars/all.yml
+inventory/hosts.ini
+
+# Output runtime Ansible
+logs/*
+!logs/.gitkeep
+retry/
+reports/*
+!reports/.gitkeep
+*.retry

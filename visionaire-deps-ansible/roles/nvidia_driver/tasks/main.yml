@@ -1,126 +1,157 @@
 ---
 # =====================================================================
-# STEP 1: Install NVIDIA Driver (autodetect: open-module vs proprietary)
+# Tujuan: Install NVIDIA Driver (autodetect open-module vs proprietary) + reboot bila perlu
+# Caller: playbooks/install-dependencies.yml (Play 2)
+# Dependensi: role gpu_facts (meta), ubuntu-drivers-common, apt
+# Main Functions: deteksi status driver -> tentukan paket -> install -> reboot -> cek ulang
+# Side Effects: apt install paket driver, REBOOT server (hanya jika perlu)
 #
-# Logika deteksi:
-#   1. Ambil versi driver recommended dari ubuntu-drivers
-#   2. Cek apakah paket nvidia-driver-XXX-open tersedia di apt
-#   3. Kalau ada → install -open (wajib untuk GPU Ada Lovelace / Hopper+)
-#   4. Kalau tidak ada → install driver biasa (proprietary/closed)
+# Status driver yang dibedakan:
+#   A. Driver aktif (nvidia-smi OK)                   -> skip, tidak reboot
+#   B. Paket driver ada tapi belum aktif (belum reboot) -> tidak install ulang, REBOOT
+#   C. Belum ada driver                                -> install, REBOOT
 #
-# GPU yang wajib -open: Ada Lovelace (RTX 40xx, L40), Hopper (H100),
-#   Blackwell, dan seterusnya. Ditandai di dmesg:
-#   "requires use of the NVIDIA open kernel modules"
+# Versi: pakai var nvidia_driver_version kalau diisi (seragam untuk fleet),
+#        kalau kosong pakai rekomendasi `ubuntu-drivers devices`.
+# Varian: nvidia_driver_flavor = auto | open | proprietary
+#   GPU Ada Lovelace (RTX 40xx, L40), Hopper (H100), Blackwell WAJIB -open.
 # =====================================================================
 
-- name: Update apt cache
-  ansible.builtin.apt:
-    update_cache: yes
-    cache_valid_time: 3600
+- name: Driver NVIDIA (hanya server dengan GPU)
+  when: has_nvidia_gpu | bool
+  block:
+    - name: Install ubuntu-drivers-common (auto-detect driver terbaik)
+      ansible.builtin.apt:
+        name: ubuntu-drivers-common
+        state: present
+        update_cache: yes
+        cache_valid_time: 3600
+      register: ubuntu_drivers_pkg
+      until: ubuntu_drivers_pkg is succeeded
+      retries: "{{ download_retries }}"
+      delay: "{{ download_retry_delay }}"
 
-- name: Cek apakah GPU NVIDIA terpasang di server
-  ansible.builtin.shell: "lspci | grep -i nvidia || true"
-  register: gpu_check
-  changed_when: false
+    # rc=0 hanya kalau driver benar-benar ter-load. Pesan error nvidia-smi
+    # (mis. "couldn't communicate with the NVIDIA driver") TIDAK dianggap terpasang.
+    - name: Cek driver NVIDIA yang sedang aktif (nvidia-smi)
+      ansible.builtin.command: nvidia-smi --query-gpu=driver_version --format=csv,noheader
+      register: nvidia_smi_probe
+      changed_when: false
+      failed_when: false
+      check_mode: false
 
-- name: Tampilkan hasil deteksi GPU
-  ansible.builtin.debug:
-    msg: "{{ 'GPU NVIDIA terdeteksi, lanjut install driver.' if gpu_check.stdout != '' else 'Tidak ada GPU NVIDIA terdeteksi, skip install driver.' }}"
+    - name: Cek paket driver NVIDIA yang sudah terinstall (dpkg)
+      ansible.builtin.shell: |
+        dpkg-query -W -f='${Status} ${Package}\n' 'nvidia-driver-*' 2>/dev/null \
+          | awk '$1=="install" && $3=="installed" {print $4}' | head -1
+      register: nvidia_pkg_probe
+      changed_when: false
+      check_mode: false
 
-- name: Install ubuntu-drivers-common (tool untuk auto-detect driver terbaik)
-  ansible.builtin.apt:
-    name: ubuntu-drivers-common
-    state: present
-  when: gpu_check.stdout != ""
+    - name: Set status driver NVIDIA
+      ansible.builtin.set_fact:
+        nvidia_driver_loaded: "{{ nvidia_smi_probe.rc == 0 }}"
+        nvidia_driver_pkg_installed: "{{ nvidia_pkg_probe.stdout | trim }}"
+        nvidia_current_version: "{{ (nvidia_smi_probe.stdout_lines | default([]) | first | default('')) | trim if nvidia_smi_probe.rc == 0 else '' }}"
 
-- name: Cek driver nvidia yang sedang aktif (kalau ada)
-  ansible.builtin.shell: "nvidia-smi --query-gpu=driver_version --format=csv,noheader || true"
-  register: current_driver
-  changed_when: false
-  when: gpu_check.stdout != ""
+    - name: Set kebutuhan install driver
+      ansible.builtin.set_fact:
+        nvidia_needs_install: "{{ (not nvidia_driver_loaded | bool) and nvidia_driver_pkg_installed == '' }}"
 
-# ── Deteksi versi recommended ──────────────────────────────────────────────
-- name: Ambil versi driver recommended dari ubuntu-drivers
-  ansible.builtin.shell: |
-    ubuntu-drivers devices 2>/dev/null \
-      | grep 'recommended' \
-      | grep -oP 'nvidia-driver-\K[0-9]+' \
-      | head -1
-  register: recommended_version
-  changed_when: false
-  when:
-    - gpu_check.stdout != ""
-    - current_driver.stdout is defined
-    - current_driver.stdout == ""
+    - name: Info driver sudah aktif (skip install)
+      ansible.builtin.debug:
+        msg: "Driver NVIDIA aktif (versi {{ nvidia_current_version }}), skip install."
+      when: nvidia_driver_loaded | bool
 
-- name: Tampilkan versi driver yang direkomendasikan
-  ansible.builtin.debug:
-    msg: "Driver recommended: nvidia-driver-{{ recommended_version.stdout | default('(tidak terdeteksi)') }}"
-  when:
-    - gpu_check.stdout != ""
-    - current_driver.stdout is defined
-    - current_driver.stdout == ""
+    - name: Info paket driver ada tapi belum aktif (akan reboot, tanpa install ulang)
+      ansible.builtin.debug:
+        msg: "Paket {{ nvidia_driver_pkg_installed }} sudah terpasang tapi driver belum ter-load -> server akan di-reboot."
+      when:
+        - not nvidia_driver_loaded | bool
+        - nvidia_driver_pkg_installed != ''
 
-# ── Cek apakah paket -open tersedia ────────────────────────────────────────
-- name: Cek ketersediaan paket nvidia-driver-{{ recommended_version.stdout | default('0') }}-open di apt
-  ansible.builtin.shell: |
-    apt-cache show nvidia-driver-{{ recommended_version.stdout }}-open 2>/dev/null \
-      | grep -c "^Package:" || echo "0"
-  register: open_pkg_available
-  changed_when: false
-  when:
-    - gpu_check.stdout != ""
-    - current_driver.stdout is defined
-    - current_driver.stdout == ""
-    - recommended_version.stdout is defined
-    - recommended_version.stdout != ""
+    # ── Tentukan & install paket driver (status C) ─────────────────────────
+    - name: Install driver NVIDIA baru
+      when: nvidia_needs_install | bool
+      block:
+        - name: Ambil versi driver recommended dari ubuntu-drivers
+          ansible.builtin.shell: |
+            ubuntu-drivers devices 2>/dev/null \
+              | grep 'recommended' \
+              | grep -oP 'nvidia-driver-\K[0-9]+' \
+              | head -1
+          register: recommended_version
+          changed_when: false
+          check_mode: false
+          when: (nvidia_driver_version | default('') | string | trim) == ''
 
-# ── Tentukan paket final yang akan diinstall ───────────────────────────────
-- name: Set nama paket driver (pilih -open kalau tersedia, fallback ke proprietary)
-  ansible.builtin.set_fact:
-    nvidia_driver_package: >-
-      nvidia-driver-{{ recommended_version.stdout }}{{
-        '-open' if (open_pkg_available.stdout | default('0') | int) > 0
-        else ''
-      }}
-  when:
-    - gpu_check.stdout != ""
-    - current_driver.stdout is defined
-    - current_driver.stdout == ""
-    - recommended_version.stdout is defined
-    - recommended_version.stdout != ""
+        - name: Tentukan versi driver target
+          ansible.builtin.set_fact:
+            nvidia_target_version: >-
+              {{ (nvidia_driver_version | string | trim)
+                 if (nvidia_driver_version | default('') | string | trim) != ''
+                 else (recommended_version.stdout | default('') | trim) }}
 
-- name: Tampilkan paket driver final yang akan diinstall
-  ansible.builtin.debug:
-    msg: >-
-      Install: {{ nvidia_driver_package }}
-      {{ '(open kernel module — wajib untuk GPU generasi ini)' if nvidia_driver_package | default('') is search('-open') else '(proprietary/closed module)' }}
-  when: nvidia_driver_package is defined
+        - name: STOP host ini — versi driver tidak bisa ditentukan
+          ansible.builtin.fail:
+            msg: |
+              ❌ ubuntu-drivers tidak memberi rekomendasi driver untuk GPU di {{ inventory_hostname }}.
+              Solusi: isi variabel nvidia_driver_version (mis. "550") di group_vars/all.yml
+              atau per host di inventory, lalu jalankan ulang untuk host ini:
+                ansible-playbook playbooks/install-dependencies.yml --limit {{ inventory_hostname }}
+          when: nvidia_target_version == ''
 
-# ── Install driver ─────────────────────────────────────────────────────────
-- name: Install NVIDIA driver (versi dan varian sesuai hasil deteksi)
-  ansible.builtin.apt:
-    name: "{{ nvidia_driver_package }}"
-    state: present
-  when:
-    - gpu_check.stdout != ""
-    - current_driver.stdout is defined
-    - current_driver.stdout == ""
-    - nvidia_driver_package is defined
+        - name: Cek ketersediaan paket nvidia-driver-{{ nvidia_target_version }}-open di apt
+          ansible.builtin.shell: |
+            if apt-cache show "nvidia-driver-{{ nvidia_target_version }}-open" >/dev/null 2>&1; then
+              echo yes
+            else
+              echo no
+            fi
+          register: open_pkg_available
+          changed_when: false
+          check_mode: false
 
-- name: Info skip install driver (sudah terpasang sebelumnya)
-  ansible.builtin.debug:
-    msg: "Driver NVIDIA sudah terpasang (versi: {{ current_driver.stdout }}), skip install."
-  when:
-    - gpu_check.stdout != ""
-    - current_driver.stdout is defined
-    - current_driver.stdout != ""
+        - name: Set nama paket driver final
+          ansible.builtin.set_fact:
+            nvidia_driver_package: >-
+              nvidia-driver-{{ nvidia_target_version }}{{
+                '-open' if (nvidia_driver_flavor == 'open'
+                            or (nvidia_driver_flavor == 'auto' and open_pkg_available.stdout | trim == 'yes'))
+                else ''
+              }}
+
+        - name: Tampilkan paket driver yang akan diinstall
+          ansible.builtin.debug:
+            msg: >-
+              Install: {{ nvidia_driver_package }}
+              {{ '(open kernel module)' if nvidia_driver_package is search('-open$') else '(proprietary/closed module)' }}
+
+        - name: Install NVIDIA driver
+          ansible.builtin.apt:
+            name: "{{ nvidia_driver_package }}"
+            state: present
+            update_cache: yes
+            cache_valid_time: 3600
+          register: nvidia_driver_install
+          until: nvidia_driver_install is succeeded
+          retries: "{{ download_retries }}"
+          delay: "{{ download_retry_delay }}"
 
 # ── Reboot jika diperlukan ─────────────────────────────────────────────────
-- name: Cek apakah server perlu reboot (misal karena driver baru terpasang)
+- name: Cek file /var/run/reboot-required
   ansible.builtin.stat:
     path: /var/run/reboot-required
   register: reboot_required_file
+
+- name: Tentukan perlu reboot atau tidak
+  ansible.builtin.set_fact:
+    nvidia_reboot_needed: >-
+      {{ (nvidia_driver_install is defined and nvidia_driver_install is changed)
+         or ((has_nvidia_gpu | bool)
+             and not (nvidia_driver_loaded | default(true) | bool)
+             and (nvidia_driver_pkg_installed | default('')) != '')
+         or ((reboot_on_pending_reboot | default(false) | bool) and reboot_required_file.stat.exists) }}
 
 - name: Reboot server supaya driver NVIDIA aktif
   ansible.builtin.reboot:
@@ -130,9 +161,54 @@
     pre_reboot_delay: 5
     post_reboot_delay: 15
     test_command: whoami
-  when: reboot_required_file.stat.exists
+  when: nvidia_reboot_needed | bool
 
 - name: Info kalau tidak perlu reboot
   ansible.builtin.debug:
-    msg: "Server tidak perlu reboot, lanjut ke tahap berikutnya."
-  when: not reboot_required_file.stat.exists
+    msg: >-
+      Server tidak perlu reboot, lanjut ke tahap berikutnya.
+      {{ '(Catatan: ada /var/run/reboot-required dari update lain — set reboot_on_pending_reboot=true kalau mau ikut reboot)' if reboot_required_file.stat.exists else '' }}
+  when: not nvidia_reboot_needed | bool
+
+# ── Cek ulang setelah reboot ───────────────────────────────────────────────
+- name: Cek ulang driver NVIDIA setelah reboot
+  ansible.builtin.command: nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
+  register: nvidia_smi_after
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - has_nvidia_gpu | bool
+    - nvidia_reboot_needed | bool
+    - not ansible_check_mode
+
+- name: Cek status Secure Boot (penyebab umum driver gagal load)
+  ansible.builtin.shell: "mokutil --sb-state 2>/dev/null || echo 'unknown (mokutil tidak ada)'"
+  register: secure_boot_state
+  changed_when: false
+  check_mode: false
+  when:
+    - nvidia_smi_after is defined
+    - nvidia_smi_after.rc is defined
+    - nvidia_smi_after.rc != 0
+
+- name: PERINGATAN — driver NVIDIA belum aktif setelah reboot
+  ansible.builtin.debug:
+    msg:
+      - "⚠️  nvidia-smi masih gagal di {{ inventory_hostname }} setelah reboot."
+      - "Secure Boot: {{ secure_boot_state.stdout | default('unknown') }}"
+      - "Kalau Secure Boot enabled: matikan di BIOS atau enroll MOK key, lalu reboot."
+      - "Detail: {{ nvidia_smi_after.stdout | default('') }} {{ nvidia_smi_after.stderr | default('') }}"
+      - "verify-dependencies.yml akan menandai host ini GAGAL."
+  when:
+    - nvidia_smi_after is defined
+    - nvidia_smi_after.rc is defined
+    - nvidia_smi_after.rc != 0
+
+- name: Driver NVIDIA aktif
+  ansible.builtin.debug:
+    msg: "✅ Driver NVIDIA aktif: {{ nvidia_smi_after.stdout_lines | default([]) | join(' | ') }}"
+  when:
+    - nvidia_smi_after is defined
+    - nvidia_smi_after.rc is defined
+    - nvidia_smi_after.rc == 0

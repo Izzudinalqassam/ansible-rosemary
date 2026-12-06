@@ -1,0 +1,5 @@
+---
+# Tujuan: pastikan fakta GPU (has_nvidia_gpu) tersedia sebelum role ini jalan
+# Side Effects: None
+dependencies:
+  - role: gpu_facts

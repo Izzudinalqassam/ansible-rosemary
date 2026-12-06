@@ -3,11 +3,12 @@
 # Tujuan: Verifikasi seluruh dependencies sudah terinstall dengan benar
 # Prasyarat: Sudah menjalankan install-dependencies.yml
 # Jalankan: ansible-playbook playbooks/verify-dependencies.yml
-# Side Effects: None (read-only checks)
+# Side Effects: Server target read-only. Control node: tulis reports/verify-<timestamp>.csv
 #
 # Yang dicek:
-#   - Python3, Docker, Docker service, docker-compose (versi)
-#   - NVIDIA Driver + NVIDIA Runtime (jika server ada GPU)
+#   - Python3, Docker, Docker service, data-root, docker-compose (versi)
+#   - NVIDIA Driver + NVIDIA Runtime (jika server ada GPU, deteksi via sysfs)
+# Output: ringkasan fleet (OK / FAILED / UNREACHABLE) + CSV di folder reports/
 # =====================================================================
 
 - name: "Verifikasi Dependencies VisionAIre"

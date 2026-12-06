@@ -1,9 +1,87 @@
-# ============================================
-# Contoh group_vars/all.yml — visionaire-deps-ansible
-# Salin file ini tanpa .example lalu isi credential asli
-# ============================================
+---
+# =====================================================================
+# Contoh group_vars/all.yml — salin tanpa .example lalu isi credential asli
+# =====================================================================
 
-ansible_user: "your_ssh_user"
-ansible_ssh_pass: "YOUR_SSH_PASSWORD"
+# --- SSH / user untuk connect ke server target ---
+ansible_user: "your_ssh_user"                # ganti sesuai user SSH server
+ansible_ssh_pass: "your_ssh_password"         # disarankan pakai ansible-vault
 # ansible_ssh_private_key_file: "~/.ssh/id_rsa"   # kalau pakai SSH key, uncomment ini & hapus ansible_ssh_pass
-ansible_become_pass: "YOUR_SUDO_PASSWORD"
+ansible_become_pass: "your_sudo_password"     # disarankan pakai ansible-vault
+ansible_python_interpreter: "/usr/bin/python3"
+
+# --- Versi docker-compose (sama seperti dokumen dependensi VisionAIre) ---
+docker_compose_version: "1.29.2"
+
+# --- Docker data-root ---
+# Aturan: kalau folder /data ada di server -> docker data disimpan di /data/docker
+#         kalau /data TIDAK ada           -> pakai default Docker (/var/lib/docker)
+# (role docker akan cek otomatis, tidak perlu diisi manual)
+docker_root_if_data_exists: "/data/docker"
+docker_root_if_no_data: "/var/lib/docker"
+
+# --- Containerd data-root ---
+# Aturan sama dengan docker di atas
+# kalau /data TIDAK ada -> pakai default containerd (/var/lib/containerd)
+containerd_root_if_data_exists: "/data/containerd"
+containerd_root_if_no_data: "/var/lib/containerd"
+
+# --- Reboot setelah install nvidia driver ---
+reboot_wait_timeout: 600     # detik, waktu tunggu maksimal server nyala lagi setelah reboot
+# Reboot juga kalau ada /var/run/reboot-required dari update lain (kernel, dll)?
+# false = HANYA reboot kalau driver NVIDIA baru dipasang / belum aktif (aman untuk server produksi)
+reboot_on_pending_reboot: false
+
+# --- Fleet / skala besar (100+ server) ---
+# Tunggu lock apt (unattended-upgrades di server fresh sering pegang lock lama)
+apt_lock_timeout: 600        # detik
+# Retry untuk download dari internet (GPG key, docker-compose, apt install)
+download_retries: 5
+download_retry_delay: 15     # detik
+
+# --- NVIDIA driver ---
+# Kosong = pakai rekomendasi `ubuntu-drivers` per server.
+# Isi (mis. "550") supaya SEMUA server pakai versi driver yang SAMA (disarankan untuk fleet).
+nvidia_driver_version: ""
+# auto = pakai -open kalau tersedia (wajib GPU Ada/Hopper+), open / proprietary = paksa
+nvidia_driver_flavor: "auto"
+
+# --- Docker ---
+# Server yang SUDAH punya image/container/volume di data-root lama tidak dipindah
+# otomatis (data lama akan "hilang" dari Docker). Set true hanya kalau sudah migrasi manual.
+docker_relocate_existing: false
+# Opsi tambahan daemon.json (digabung dengan data-root & runtime nvidia), contoh:
+# docker_daemon_extra_options:
+#   log-driver: json-file
+#   log-opts: { max-size: "100m", max-file: "3" }
+docker_daemon_extra_options: {}
+# Smoke test (docker run hello-world & nvidia-smi via container). Tiap test = 1 pull Docker Hub.
+# 100 server di belakang 1 IP NAT bisa kena rate limit Docker Hub -> set false kalau perlu.
+docker_smoke_test: true
+docker_hello_image: "hello-world"
+nvidia_test_image: "nvidia/cuda:12.4.1-base-ubuntu22.04"
+
+# --- docker-compose download (ganti ke mirror internal kalau server tanpa internet langsung) ---
+docker_compose_download_url: "https://github.com/docker/compose/releases/download/{{ docker_compose_version }}/docker-compose-{{ ansible_system }}-{{ ansible_userspace_architecture }}"
+# Kosongkan ("") kalau mirror tidak menyediakan file .sha256
+docker_compose_checksum: "sha256:{{ docker_compose_download_url }}.sha256"
+
+# --- Laporan verifikasi (CSV per run, di control node) ---
+verify_report_dir: "{{ inventory_dir | dirname }}/reports"
+
+# --- Path ke template compose-examples ---
+# Dihitung dari lokasi inventory agar tidak bergantung pada lokasi playbook.
+# inventory_dir = <project_root>/inventory → dirname = <project_root>
+compose_examples_path: "{{ inventory_dir | dirname }}/compose-examples"
+
+# --- Deployment path (untuk inisialisasi service) ---
+# Aturan: kalau folder /data ada di server -> compose di-init ke /data/deployments
+#         kalau /data TIDAK ada            -> compose di-init ke /deployments
+# (role init_services akan cek otomatis, tidak perlu diisi manual)
+deploy_root_if_data_exists: "/data/deployments"
+deploy_root_if_no_data: "/deployments"
+
+# --- Service categories ---
+mandatory_services:
+  - database
+  - dashboard

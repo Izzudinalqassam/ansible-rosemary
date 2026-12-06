@@ -1,0 +1,36 @@
+---
+# =====================================================================
+# Tujuan: Deteksi GPU NVIDIA secara konsisten untuk semua role
+# Caller: dependency (meta) dari role nvidia_driver, nvidia_docker, verify_deps
+# Dependensi: sysfs /sys/bus/pci/devices (TIDAK butuh lspci/pciutils)
+# Main Functions: set fact has_nvidia_gpu (bool), nvidia_gpu_count, nvidia_gpu_list
+# Side Effects: None (read-only)
+#
+# Kenapa sysfs, bukan `lspci | grep nvidia`?
+#   Server Ubuntu minimal sering tidak punya pciutils -> lspci "not found"
+#   -> output kosong -> server GPU salah dianggap "tidak ada GPU".
+#   Vendor 0x10de = NVIDIA, class 0x03xxxx = display/3D controller (GPU).
+# =====================================================================
+
+- name: Deteksi GPU NVIDIA via sysfs (vendor 0x10de, class display)
+  ansible.builtin.shell: |
+    for d in /sys/bus/pci/devices/*; do
+      [ -r "$d/vendor" ] || continue
+      [ "$(cat "$d/vendor")" = "0x10de" ] || continue
+      case "$(cat "$d/class")" in
+        0x03*) echo "$(basename "$d") device=$(cat "$d/device")" ;;
+      esac
+    done
+  register: gpu_sysfs_probe
+  changed_when: false
+  check_mode: false
+
+- name: Set fakta GPU
+  ansible.builtin.set_fact:
+    has_nvidia_gpu: "{{ (gpu_sysfs_probe.stdout | trim | length) > 0 }}"
+    nvidia_gpu_count: "{{ gpu_sysfs_probe.stdout_lines | length }}"
+    nvidia_gpu_list: "{{ gpu_sysfs_probe.stdout_lines }}"
+
+- name: Tampilkan hasil deteksi GPU
+  ansible.builtin.debug:
+    msg: "{{ ('GPU NVIDIA terdeteksi: ' ~ nvidia_gpu_count ~ ' unit ' ~ (nvidia_gpu_list | join(', '))) if has_nvidia_gpu | bool else 'Tidak ada GPU NVIDIA (server CPU-only).' }}"

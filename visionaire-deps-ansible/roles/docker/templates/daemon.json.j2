@@ -1,11 +1,9 @@
-{
-  "data-root": "{{ docker_data_root }}"{{ "," if with_nvidia_runtime else "" }}
-{% if with_nvidia_runtime %}
-  "runtimes": {
-    "nvidia": {
-      "path": "nvidia-container-runtime",
-      "args": []
-    }
-  }
-{% endif %}
-}
+{#
+  Tujuan: render /etc/docker/daemon.json (selalu JSON valid)
+  Caller: role docker (with_nvidia_runtime = binary nvidia-container-runtime ada),
+          role nvidia_docker (with_nvidia_runtime = true)
+  Input : docker_data_root, with_nvidia_runtime, docker_daemon_extra_options (dict)
+#}
+{% set nvidia_part = {'runtimes': {'nvidia': {'path': 'nvidia-container-runtime', 'args': []}}} if (with_nvidia_runtime | default(false) | bool) else {} %}
+{% set cfg = {'data-root': docker_data_root} | combine(nvidia_part) | combine(docker_daemon_extra_options | default({}), recursive=True) %}
+{{ cfg | to_nice_json(indent=2) }}
