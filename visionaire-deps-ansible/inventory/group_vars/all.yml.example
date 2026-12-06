@@ -45,6 +45,15 @@ download_retry_delay: 15     # detik
 nvidia_driver_version: ""
 # auto = pakai -open kalau tersedia (wajib GPU Ada/Hopper+), open / proprietary = paksa
 nvidia_driver_flavor: "auto"
+# Otomatis `apt-mark hold` paket nvidia-* / libnvidia-* / nvidia-container-toolkit*
+# dan blacklist dari unattended-upgrades agar driver tidak auto-update (mencegah NVML mismatch).
+# Unhold manual saat mau upgrade: sudo apt-mark unhold $(apt-mark showhold | grep -E 'nvidia|libnvidia')
+nvidia_hold_packages: true
+# Mode validasi GPU:
+#   "auto" -> deteksi via sysfs; Mini PC / Intel NUC otomatis dianggap CPU-only & skip NVIDIA
+#   true   -> wajib ada GPU (verify GAGAL jika GPU tidak terdeteksi — mis. masalah PCIe/BIOS)
+#   false  -> paksa mode CPU-only (skip NVIDIA, cocok untuk group [minipc_nuc] di hosts.ini)
+expect_gpu: "auto"
 
 # --- Docker ---
 # Server yang SUDAH punya image/container/volume di data-root lama tidak dipindah

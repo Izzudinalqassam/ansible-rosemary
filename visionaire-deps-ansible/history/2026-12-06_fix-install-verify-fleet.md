@@ -65,3 +65,33 @@ ansible-playbook playbooks/install-dependencies.yml --limit @retry/install-depen
 - Pindahkan `ansible_ssh_pass` dan `ansible_become_pass` di `inventory/group_vars/all.yml` ke `ansible-vault`.
 - Salin devlog ini ke `$WIKI_LLM_DIR` dan `$OBSIDIAN_VAULT/DevHistory/` setelah path dikonfirmasi user.
 - [[2026-11-29_ansible-audit-and-fix]]
+
+---
+
+# Tambahan: Validasi Node CPU-only (Mini PC/NUC) & Auto-HOLD Driver NVIDIA
+
+## Tujuan
+Menambahkan validasi eksplisit untuk node Mini PC/Intel NUC (`CPU-only`) vs server GPU (`expect_gpu`, `node_type`) serta mengunci paket driver NVIDIA & container toolkit agar tidak auto-update (`apt-mark hold` + blacklist `unattended-upgrades`).
+
+## Perubahan
+- `inventory/group_vars/all.yml` & `inventory/group_vars/all.yml.example`: tambah `nvidia_hold_packages: true` dan `expect_gpu: "auto"`.
+- `roles/gpu_facts/tasks/main.yml`: tambah `expect_gpu_mode`, `gpu_detected_hardware`, dan `node_type` (`GPU` atau `CPU-only`); dukung paksa skip (`expect_gpu=false`) untuk grup seperti `[minipc_nuc]`.
+- `roles/nvidia_driver/tasks/main.yml`: tambah blok auto-HOLD (`apt-mark hold` untuk `nvidia-*`, `libnvidia-*`, `xserver-xorg-video-nvidia-*` secara idempotent dengan `comm -23`) dan tulis `/etc/apt/apt.conf.d/99nvidia-hold-unattended`.
+- `roles/nvidia_docker/tasks/main.yml`: tambah auto-HOLD untuk paket `nvidia-container-toolkit*` dan `libnvidia-container*`.
+- `roles/verify_deps/tasks/main.yml`: tambah pengecekan `verify_nvidia_hold`, validasi `expect_gpu=true`, tampilkan `Tipe Node` & `NVIDIA Hold` di output debug, tambah kolom `node_type` dan `driver_hold` di CSV (`reports/verify-<timestamp>.csv`), serta hitung jumlah node `GPU` vs `CPU-only` di `Ringkasan fleet`.
+- `README.md`: dokumentasi `nvidia_hold_packages`, `expect_gpu`, contoh grup `[minipc_nuc]` / `expect_gpu=true`, dan command manual `apt-mark unhold`.
+
+## Command penting
+```bash
+ansible-playbook playbooks/install-dependencies.yml --syntax-check
+ansible-playbook playbooks/verify-dependencies.yml --syntax-check
+ansible-playbook playbooks/verify-dependencies.yml --list-tasks
+# Unhold manual saat ingin upgrade driver di server GPU:
+sudo apt-mark unhold $(apt-mark showhold | grep -E 'nvidia|libnvidia')
+```
+
+## Verifikasi
+- `ansible-playbook --syntax-check` lulus untuk `install-dependencies.yml`, `verify-dependencies.yml`, `full-deploy.yml`, dan `site.yml`.
+- `--list-tasks` pada `verify-dependencies.yml` menampilkan seluruh task baru berurutan.
+- Uji fungsi bash `comm -23` (skenario kosong, semua ter-hold, sebagian belum ter-hold, unheld) lulus (`BASH_HOLD_LOGIC_OK`).
+- `git diff --check` bersih.

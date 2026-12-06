@@ -154,6 +154,8 @@ File: `inventory/group_vars/all.yml`
 | `download_retries` | Jumlah retry download/apt saat error jaringan | `5` |
 | `nvidia_driver_version` | Pin versi driver NVIDIA untuk fleet (kosong = auto) | `""` |
 | `nvidia_driver_flavor` | Varian kernel module (`auto` / `open` / `proprietary`) | `"auto"` |
+| `nvidia_hold_packages` | Auto `apt-mark hold` + blacklist `unattended-upgrades` paket NVIDIA | `true` |
+| `expect_gpu` | Mode validasi GPU (`"auto"` / `true` wajib GPU / `false` paksa CPU-only) | `"auto"` |
 | `reboot_on_pending_reboot` | Reboot jika `/var/run/reboot-required` bukan dari NVIDIA | `false` |
 | `docker_relocate_existing` | Pindah data-root meski sudah ada image/container | `false` |
 | `docker_smoke_test` | Test `docker run` (`false` jika di belakang 1 IP NAT) | `true` |
@@ -329,10 +331,26 @@ ansible-playbook playbooks/install-dependencies.yml --check --diff
 - Isi `nvidia_driver_version` (misal `"550"`) jika ingin semua server GPU memakai versi driver yang seragam.
 
 **Output yang diharapkan:**
-- NVIDIA driver terinstall (atau di-skip jika tidak ada GPU)
+- NVIDIA driver terinstall + di-hold (`apt-mark hold` + blacklist `unattended-upgrades`) — atau otomatis di-skip di Mini PC / Intel NUC (CPU-only)
 - Docker CE aktif dan running (data-root di `/data/docker` jika `/data` ada)
-- NVIDIA Container Toolkit (`nvidia-container-toolkit`) terinstall & runtime `nvidia` terdaftar (atau di-skip jika tidak ada GPU)
+- NVIDIA Container Toolkit (`nvidia-container-toolkit`) terinstall, di-hold, & runtime `nvidia` terdaftar (atau di-skip jika tidak ada GPU)
 - docker-compose terinstall di `/usr/local/bin/docker-compose`
+
+**Contoh pengaturan `expect_gpu` di `inventory/hosts.ini` (fleet campuran Mini PC & server GPU):**
+```ini
+[gpu_servers]
+10.200.168.41 expect_gpu=true
+
+[minipc_nuc]
+192.168.101.147 expect_gpu=false
+```
+- Default `expect_gpu: "auto"` sudah otomatis skip NVIDIA di Mini PC / Intel NUC.
+- `expect_gpu=true` membuat `verify-dependencies.yml` gagal jika GPU tidak terdeteksi (mis. masalah PCIe/BIOS).
+
+**Unhold manual jika suatu saat ingin upgrade driver NVIDIA:**
+```bash
+sudo apt-mark unhold $(apt-mark showhold | grep -E 'nvidia|libnvidia')
+```
 
 ---
 
@@ -354,7 +372,9 @@ ansible-playbook playbooks/install-dependencies.yml --check --diff
 | Docker service | `systemctl is-active docker` | Tidak aktif |
 | docker-compose | `docker-compose --version` | Tidak terinstall / versi salah |
 | NVIDIA Driver | `nvidia-smi` | Error (hanya jika ada GPU) |
+| NVIDIA Hold | `apt-mark showhold` vs paket terinstall | Belum di-hold (hanya jika ada GPU & `nvidia_hold_packages=true`) |
 | NVIDIA Runtime | `docker info --format '{{json .Runtimes}}'` | Tidak terdaftar (hanya jika ada GPU) |
+| Expect GPU | `gpu_facts` (`sysfs`) | `expect_gpu=true` tapi GPU tidak terdeteksi |
 
 **Prasyarat:**
 - Sudah menjalankan `install-dependencies.yml` (atau install manual)
@@ -375,6 +395,7 @@ Jika semua OK:
 ```
 HASIL VERIFIKASI DEPENDENCIES — 192.168.100.1
 ====================================================
+Tipe Node      : GPU (1 unit)
 Python3        : ✅ OK
 Docker         : ✅ Docker version ...
 Docker Service : ✅ aktif
@@ -382,6 +403,7 @@ Docker Root    : /data/docker
 docker-compose : ✅ OK
 GPU NVIDIA     : 1 unit
 NVIDIA Driver  : ✅ 550.xx
+NVIDIA Hold    : ✅ held
 NVIDIA Runtime : ✅ OK
 ====================================================
 ```

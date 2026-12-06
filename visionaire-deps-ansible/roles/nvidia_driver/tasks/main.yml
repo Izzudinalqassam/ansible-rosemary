@@ -3,8 +3,9 @@
 # Tujuan: Install NVIDIA Driver (autodetect open-module vs proprietary) + reboot bila perlu
 # Caller: playbooks/install-dependencies.yml (Play 2)
 # Dependensi: role gpu_facts (meta), ubuntu-drivers-common, apt
-# Main Functions: deteksi status driver -> tentukan paket -> install -> reboot -> cek ulang
-# Side Effects: apt install paket driver, REBOOT server (hanya jika perlu)
+# Main Functions: deteksi status driver -> tentukan paket -> install -> reboot -> cek ulang -> apt-mark hold
+# Side Effects: apt install paket driver, REBOOT server (hanya jika perlu),
+#               apt-mark hold paket NVIDIA & tulis /etc/apt/apt.conf.d/99nvidia-hold-unattended
 #
 # Status driver yang dibedakan:
 #   A. Driver aktif (nvidia-smi OK)                   -> skip, tidak reboot
@@ -212,3 +213,60 @@
     - nvidia_smi_after is defined
     - nvidia_smi_after.rc is defined
     - nvidia_smi_after.rc == 0
+
+# ── Hold auto-update driver NVIDIA ──────────────────────────────────────────
+# Berlaku untuk driver BARU diinstall maupun driver yang SUDAH terpasang sebelumnya.
+- name: Hold driver NVIDIA agar tidak auto-update
+  when:
+    - has_nvidia_gpu | bool
+    - nvidia_hold_packages | default(true) | bool
+  block:
+    - name: Hold semua paket driver NVIDIA agar tidak auto-update (apt-mark hold)
+      ansible.builtin.shell: |
+        installed=$(dpkg-query -W -f='${Status}\t${Package}\n' 2>/dev/null \
+          | awk '$1=="install" && $3=="installed" {print $4}' \
+          | grep -E '^(nvidia-|libnvidia-|xserver-xorg-video-nvidia-)' \
+          | sort -u || true)
+        if [ -z "$installed" ]; then
+          echo "NO_PACKAGES"
+          exit 0
+        fi
+        held=$(apt-mark showhold 2>/dev/null | sort -u || true)
+        to_hold=$(comm -23 <(printf '%s\n' "$installed") <(printf '%s\n' "$held"))
+        if [ -z "$to_hold" ]; then
+          echo "ALREADY_HELD"
+          exit 0
+        fi
+        if [ "{{ ansible_check_mode | lower }}" = "true" ]; then
+          echo "WOULD_HOLD:$(printf '%s' "$to_hold" | tr '\n' ' ')"
+          exit 0
+        fi
+        printf '%s\n' "$to_hold" | xargs -r apt-mark hold >/dev/null
+        echo "HELD_NOW:$(printf '%s' "$to_hold" | tr '\n' ' ')"
+      args:
+        executable: /bin/bash
+      register: nvidia_hold_result
+      changed_when: "'HELD_NOW:' in nvidia_hold_result.stdout or 'WOULD_HOLD:' in nvidia_hold_result.stdout"
+      check_mode: false
+
+    - name: Blacklist paket NVIDIA dari unattended-upgrades
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/99nvidia-hold-unattended
+        mode: "0644"
+        content: |
+          // Dikelola oleh Ansible (visionaire-deps-ansible) — cegah auto-update driver NVIDIA
+          Unattended-Upgrade::Package-Blacklist {
+              "nvidia-";
+              "libnvidia-";
+              "xserver-xorg-video-nvidia-";
+              "cuda-";
+          };
+
+    - name: Tampilkan status hold driver NVIDIA
+      ansible.builtin.debug:
+        msg: >-
+          {{
+            '✅ Paket driver NVIDIA di-hold (' ~ nvidia_hold_result.stdout ~ ')'
+            if ('HELD_NOW:' in nvidia_hold_result.stdout or 'WOULD_HOLD:' in nvidia_hold_result.stdout)
+            else '✅ Semua paket driver NVIDIA sudah di-hold sebelumnya (ALREADY_HELD).'
+          }}

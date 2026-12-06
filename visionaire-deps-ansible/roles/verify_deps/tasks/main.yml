@@ -66,6 +66,34 @@
   check_mode: false
   when: has_nvidia_gpu | bool
 
+- name: "Verifikasi: NVIDIA Driver di-HOLD (anti auto-update)"
+  ansible.builtin.shell: |
+    pkgs=$(dpkg-query -W -f='${Status}\t${Package}\n' 2>/dev/null \
+      | awk '$1=="install" && $3=="installed" {print $4}' \
+      | grep -E '^(nvidia-driver-|nvidia-dkms-|libnvidia-compute-)' \
+      | sort -u || true)
+    if [ -z "$pkgs" ]; then
+      echo "NO_PKG"
+      exit 0
+    fi
+    held=$(apt-mark showhold 2>/dev/null | sort -u || true)
+    unheld=$(comm -23 <(printf '%s\n' "$pkgs") <(printf '%s\n' "$held"))
+    if [ -z "$unheld" ]; then
+      count=$(printf '%s\n' "$pkgs" | wc -l)
+      echo "HELD:$count"
+    else
+      echo "UNHELD:$(printf '%s' "$unheld" | tr '\n' ' ')"
+    fi
+  args:
+    executable: /bin/bash
+  register: verify_nvidia_hold
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - has_nvidia_gpu | bool
+    - nvidia_hold_packages | default(true) | bool
+
 # --- Kumpulkan semua hasil & tampilkan sekaligus ---
 
 - name: Kumpulkan daftar kegagalan
@@ -77,10 +105,19 @@
         ([] if (verify_docker_service.stdout | default('') | trim) == 'active' else ['Docker service tidak aktif']) +
         ([] if verify_compose.rc == 0 else ['docker-compose tidak terinstall']) +
         ([] if verify_compose.rc != 0 or (compose_version_ok | default(false) | bool) else ['docker-compose versi tidak sesuai (expected ' ~ docker_compose_version ~ ')']) +
+        ([] if not (expect_gpu_mode == 'true' and not (has_nvidia_gpu | bool)) else ['Expected GPU NVIDIA tidak terdeteksi (expect_gpu=true — cek PCIe/BIOS)']) +
         ([] if (not has_nvidia_gpu | bool) or (verify_nvidia_smi.rc | default(1)) == 0 else ['NVIDIA Driver gagal (nvidia-smi error)']) +
-        ([] if (not has_nvidia_gpu | bool) or ('nvidia' in (verify_nvidia_runtime.stdout | default(''))) else ['NVIDIA Runtime tidak terdaftar di Docker'])
+        ([] if (not has_nvidia_gpu | bool) or ('nvidia' in (verify_nvidia_runtime.stdout | default(''))) else ['NVIDIA Runtime tidak terdaftar di Docker']) +
+        ([] if (not has_nvidia_gpu | bool) or not (nvidia_hold_packages | default(true) | bool) or ((verify_nvidia_hold.stdout | default('')) is search('^HELD:')) else ['NVIDIA Driver belum di-hold (risiko auto-update)'])
       }}
     verify_driver_version: "{{ (verify_nvidia_smi.stdout_lines | default([]) | first | default('-')) if (verify_nvidia_smi.rc | default(1)) == 0 else '-' }}"
+    verify_driver_hold: >-
+      {{
+        'skip' if not (has_nvidia_gpu | bool)
+        else ('disabled' if not (nvidia_hold_packages | default(true) | bool)
+        else ('held' if ((verify_nvidia_hold.stdout | default('')) is search('^HELD:'))
+        else 'not-held'))
+      }}
 
 - name: Tampilkan hasil verifikasi
   ansible.builtin.debug:
@@ -88,6 +125,7 @@
       - "===================================================="
       - "HASIL VERIFIKASI DEPENDENCIES — {{ inventory_hostname }}"
       - "===================================================="
+      - "Tipe Node      : {{ 'GPU (' ~ nvidia_gpu_count ~ ' unit)' if has_nvidia_gpu | bool else 'CPU-only (Mini PC / non-GPU)' }}"
       - "Python3        : {{ '✅ OK' if verify_python3.rc == 0 else '❌ GAGAL' }}"
       - "Docker         : {{ '✅ ' ~ verify_docker.stdout if verify_docker.rc == 0 else '❌ GAGAL' }}"
       - "Docker Service : {{ '✅ aktif' if (verify_docker_service.stdout | default('') | trim) == 'active' else '❌ tidak aktif' }}"
@@ -95,6 +133,7 @@
       - "docker-compose : {{ '✅ OK' if verify_compose.rc == 0 and (compose_version_ok | bool) else '❌ GAGAL' }}"
       - "GPU NVIDIA     : {{ nvidia_gpu_count ~ ' unit' if has_nvidia_gpu | bool else 'tidak ada' }}"
       - "NVIDIA Driver  : {{ '⏭️  skip (no GPU)' if not has_nvidia_gpu | bool else ('✅ ' ~ verify_driver_version if (verify_nvidia_smi.rc | default(1)) == 0 else '❌ GAGAL') }}"
+      - "NVIDIA Hold    : {{ '⏭️  skip (CPU-only)' if verify_driver_hold == 'skip' else ('⏭️  skip (hold nonaktif)' if verify_driver_hold == 'disabled' else ('✅ held' if verify_driver_hold == 'held' else '❌ BELUM HOLD')) }}"
       - "NVIDIA Runtime : {{ '⏭️  skip (no GPU)' if not has_nvidia_gpu | bool else ('✅ OK' if 'nvidia' in (verify_nvidia_runtime.stdout | default('')) else '❌ GAGAL') }}"
       - "===================================================="
 
@@ -120,6 +159,8 @@
         fleet_ok: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('verification_failures', 'defined') | selectattr('verification_failures', 'equalto', []) | map(attribute='inventory_hostname') | list }}"
         fleet_failed: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('verification_failures', 'defined') | rejectattr('verification_failures', 'equalto', []) | map(attribute='inventory_hostname') | list }}"
         fleet_unreachable: "{{ ansible_play_hosts_all | map('extract', hostvars) | rejectattr('verification_failures', 'defined') | map(attribute='inventory_hostname') | list }}"
+        fleet_gpu: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('node_type', 'defined') | selectattr('node_type', 'equalto', 'GPU') | map(attribute='inventory_hostname') | list }}"
+        fleet_cpu_only: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('node_type', 'defined') | selectattr('node_type', 'equalto', 'CPU-only') | map(attribute='inventory_hostname') | list }}"
         fleet_report_file: "{{ verify_report_dir }}/verify-{{ report_ts }}.csv"
 
     - name: Tulis laporan CSV
@@ -127,13 +168,13 @@
         dest: "{{ fleet_report_file }}"
         mode: "0644"
         content: |
-          host,status,gpu_count,driver,failures
+          host,status,node_type,gpu_count,driver,driver_hold,failures
           {% for h in ansible_play_hosts_all %}
           {% set hv = hostvars[h] %}
           {% if hv.verification_failures is not defined %}
-          {{ h }},UNREACHABLE,-,-,"tidak bisa diverifikasi (SSH/sudo gagal)"
+          {{ h }},UNREACHABLE,-,-,-,-,"tidak bisa diverifikasi (SSH/sudo gagal)"
           {% else %}
-          {{ h }},{{ 'OK' if hv.verification_failures | length == 0 else 'FAILED' }},{{ hv.nvidia_gpu_count | default(0) }},{{ hv.verify_driver_version | default('-') }},"{{ hv.verification_failures | join('; ') }}"
+          {{ h }},{{ 'OK' if hv.verification_failures | length == 0 else 'FAILED' }},{{ hv.node_type | default('-') }},{{ hv.nvidia_gpu_count | default(0) }},{{ hv.verify_driver_version | default('-') }},{{ hv.verify_driver_hold | default('-') }},"{{ hv.verification_failures | join('; ') }}"
           {% endif %}
           {% endfor %}
       check_mode: false
@@ -142,7 +183,7 @@
       ansible.builtin.debug:
         msg:
           - "===================== RINGKASAN FLEET ====================="
-          - "Total host     : {{ ansible_play_hosts_all | length }}"
+          - "Total host     : {{ ansible_play_hosts_all | length }} (GPU: {{ fleet_gpu | length }}, CPU-only: {{ fleet_cpu_only | length }})"
           - "✅ OK          : {{ fleet_ok | length }}"
           - "❌ FAILED      : {{ fleet_failed | length }} {{ fleet_failed if fleet_failed else '' }}"
           - "⚠️  UNREACHABLE : {{ fleet_unreachable | length }} {{ fleet_unreachable if fleet_unreachable else '' }}"

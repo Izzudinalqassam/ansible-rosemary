@@ -2,8 +2,9 @@
 # =====================================================================
 # Tujuan: Deteksi GPU NVIDIA secara konsisten untuk semua role
 # Caller: dependency (meta) dari role nvidia_driver, nvidia_docker, verify_deps
-# Dependensi: sysfs /sys/bus/pci/devices (TIDAK butuh lspci/pciutils)
-# Main Functions: set fact has_nvidia_gpu (bool), nvidia_gpu_count, nvidia_gpu_list
+# Dependensi: sysfs /sys/bus/pci/devices (TIDAK butuh lspci/pciutils), var expect_gpu
+# Main Functions: set fact has_nvidia_gpu (bool), nvidia_gpu_count, nvidia_gpu_list,
+#                 node_type ('GPU' / 'CPU-only'), expect_gpu_mode, gpu_detected_hardware
 # Side Effects: None (read-only)
 #
 # Kenapa sysfs, bukan `lspci | grep nvidia`?
@@ -27,10 +28,25 @@
 
 - name: Set fakta GPU
   ansible.builtin.set_fact:
-    has_nvidia_gpu: "{{ (gpu_sysfs_probe.stdout | trim | length) > 0 }}"
-    nvidia_gpu_count: "{{ gpu_sysfs_probe.stdout_lines | length }}"
-    nvidia_gpu_list: "{{ gpu_sysfs_probe.stdout_lines }}"
+    expect_gpu_mode: "{{ expect_gpu | default('auto') | string | lower }}"
+    gpu_detected_hardware: "{{ (gpu_sysfs_probe.stdout | trim | length) > 0 }}"
+
+- name: Set status node & daftar GPU
+  ansible.builtin.set_fact:
+    has_nvidia_gpu: "{{ false if expect_gpu_mode == 'false' else (gpu_detected_hardware | bool) }}"
+    nvidia_gpu_count: "{{ 0 if expect_gpu_mode == 'false' else (gpu_sysfs_probe.stdout_lines | length) }}"
+    nvidia_gpu_list: "{{ [] if expect_gpu_mode == 'false' else gpu_sysfs_probe.stdout_lines }}"
+    node_type: "{{ 'GPU' if (expect_gpu_mode != 'false' and (gpu_detected_hardware | bool)) else 'CPU-only' }}"
 
 - name: Tampilkan hasil deteksi GPU
   ansible.builtin.debug:
-    msg: "{{ ('GPU NVIDIA terdeteksi: ' ~ nvidia_gpu_count ~ ' unit ' ~ (nvidia_gpu_list | join(', '))) if has_nvidia_gpu | bool else 'Tidak ada GPU NVIDIA (server CPU-only).' }}"
+    msg: >-
+      {{
+        'Tipe Node: GPU (' ~ nvidia_gpu_count ~ ' unit ' ~ (nvidia_gpu_list | join(', ')) ~ ')'
+        if has_nvidia_gpu | bool
+        else (
+          'Tipe Node: CPU-only (dipaksa skip via expect_gpu=false)'
+          if expect_gpu_mode == 'false'
+          else 'Tipe Node: CPU-only (Mini PC/non-GPU — tidak ada GPU NVIDIA, driver & toolkit di-skip)'
+        )
+      }}
