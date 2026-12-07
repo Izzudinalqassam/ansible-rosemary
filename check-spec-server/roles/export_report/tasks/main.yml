@@ -87,7 +87,7 @@
           - "================= RINGKASAN AUDIT HARDWARE FLEET ================="
           - "Total Server   : {{ ansible_play_hosts_all | length }} (OK: {{ spec_ok_hosts | length }}, Unreachable: {{ spec_unreachable_hosts | length }})"
           - "Tipe           : Bare-Metal={{ fleet_baremetal_count }}, Intel NUC/Mini PC={{ fleet_minipc_count }}"
-          - "Total Resource : {{ fleet_total_cores }} Cores / {{ fleet_total_threads }} Threads | {{ fleet_total_ram_gb | round(1) }} GB RAM | {{ fleet_total_disk_gb | round(1) }} GB Disk | {{ fleet_total_gpus }} GPU"
+          - "Total Resource : {{ fleet_total_cores }} Cores / {{ fleet_total_threads }} Threads | {{ fleet_total_ram_gb | float | round(1) }} GB RAM | {{ fleet_total_disk_gb | float | round(1) }} GB Disk | {{ fleet_total_gpus }} GPU"
           - "Report CSV     : {{ spec_csv_file }}"
           - "Report MD      : {{ spec_md_file }}"
           - "Report HTML    : {{ spec_html_file }}"

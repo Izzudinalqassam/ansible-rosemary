@@ -125,8 +125,8 @@
     <div class="kpi"><div class="lbl">Bare-Metal</div><div class="val">{{ fleet_baremetal_count }}</div></div>
     <div class="kpi"><div class="lbl">Intel NUC / Mini PC</div><div class="val">{{ fleet_minipc_count }}</div></div>
     <div class="kpi"><div class="lbl">Physical Cores</div><div class="val">{{ fleet_total_cores }}</div></div>
-    <div class="kpi"><div class="lbl">Total RAM (GB)</div><div class="val">{{ fleet_total_ram_gb | round(1) }}</div></div>
-    <div class="kpi"><div class="lbl">Total Disk (GB)</div><div class="val">{{ fleet_total_disk_gb | round(1) }}</div></div>
+    <div class="kpi"><div class="lbl">Total RAM (GB)</div><div class="val">{{ fleet_total_ram_gb | float | round(1) }}</div></div>
+    <div class="kpi"><div class="lbl">Total Disk (GB)</div><div class="val">{{ fleet_total_disk_gb | float | round(1) }}</div></div>
     <div class="kpi"><div class="lbl">Discrete GPUs</div><div class="val">{{ fleet_total_gpus }}</div></div>
   </section>
 

@@ -6,7 +6,7 @@
 
 - **Generated at:** `{{ report_ts }}`
 - **Total Hosts:** {{ ansible_play_hosts_all | length }} (`✅ OK: {{ spec_ok_hosts | length }}`, `⚠️ UNREACHABLE: {{ spec_unreachable_hosts | length }}`)
-- **Total Fleet Capacity:** `{{ fleet_total_cores }}` Physical Cores (`{{ fleet_total_threads }}` Threads) | `{{ fleet_total_ram_gb | round(1) }}` GB RAM | `{{ fleet_total_disk_gb | round(1) }}` GB Raw Disk | `{{ fleet_total_gpus }}` Discrete GPU
+- **Total Fleet Capacity:** `{{ fleet_total_cores }}` Physical Cores (`{{ fleet_total_threads }}` Threads) | `{{ fleet_total_ram_gb | float | round(1) }}` GB RAM | `{{ fleet_total_disk_gb | float | round(1) }}` GB Raw Disk | `{{ fleet_total_gpus }}` Discrete GPU
 
 ---
 
