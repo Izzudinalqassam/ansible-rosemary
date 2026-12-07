@@ -1,0 +1,20 @@
+---
+# =====================================================================
+# Tujuan: Deploy/update exporter saja di [monitoring_targets] secara bertahap
+# Jalankan: ansible-playbook playbooks/deploy-exporters.yml
+# Setelah menambah target baru: lanjutkan dengan `ansible-playbook playbooks/sync-targets.yml`
+# Side Effects: Render config & start container exporter di [monitoring_targets]
+# =====================================================================
+
+- name: "Deploy Exporters di Server Target"
+  hosts: monitoring_targets
+  become: true
+  gather_facts: true
+  serial: "{{ deploy_batch_size | default(5) }}"
+  max_fail_percentage: "{{ deploy_max_fail_percentage | default(30) }}"
+  tags: [exporters]
+  vars:
+    preflight_mode: "exporters"
+  roles:
+    - preflight
+    - monitoring_exporters

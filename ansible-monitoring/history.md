@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-07 14:38 — Upgrade ke arsitektur Hub-and-Spoke dinamis ([monitoring_hub] + [monitoring_targets])
+- **Status:** done
+- **Diubah:** `inventory/{hosts.ini,group_vars/all.yml}.example`, `roles/preflight/`, `roles/monitoring_exporters/` (baru), `roles/monitoring_hub/` (baru, menggantikan `monitoring_stack`), `roles/verify_monitoring/`, `playbooks/{deploy-monitoring,deploy-exporters,sync-targets,verify-monitoring,remove-monitoring}.yml`, `SYSTEM_MAP.md`, `README.md` — pisahkan Hub (Grafana + Prometheus + Blackbox) dan Exporters per server target, gunakan `file_sd_configs` (`targets/*.json`) + `services` & custom port per-host + filter `$node` di Grafana untuk skala 1, 5, hingga 20+ server.
+- **Blocker:** none
+- **Last State / Next Step:** Seluruh 5 playbook lulus `--syntax-check` & `--list-tasks`, simulasi render 5 server terpisah & 10 server campuran lulus validasi YAML/JSON, dan file inventory lokal tetap ter-ignore Git. Siap diisi IP/credential di `inventory/` lalu dijalankan ke server target.
+
 ## 2026-12-07 14:25 — Inisialisasi project ansible-monitoring (Grafana + Prometheus + Exporters)
 - **Status:** done
 - **Diubah:** `ansible.cfg`, `.gitignore`, `SYSTEM_MAP.md`, `README.md`, `inventory/group_vars/all.yml.example`, `inventory/hosts.ini.example`, `playbooks/{deploy,verify,remove}-monitoring.yml`, `roles/preflight/tasks/main.yml`, `roles/monitoring_stack/{tasks/main.yml,templates/*}`, `roles/verify_monitoring/tasks/main.yml` — bangun stack monitoring lengkap untuk PostgreSQL/TimescaleDB, VisionAIre v4, Fremis-N, Lenz Dashboard, host, & NVIDIA GPU dengan port monitoring dan port target container customizable per-host.

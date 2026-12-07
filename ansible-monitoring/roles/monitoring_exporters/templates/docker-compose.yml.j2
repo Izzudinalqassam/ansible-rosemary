@@ -1,0 +1,95 @@
+# =====================================================================
+# Dikelola oleh Ansible (ansible-monitoring) — Exporters Stack (Target Node)
+# =====================================================================
+version: "3.8"
+
+networks:
+  monitoring-exporters-net:
+    driver: bridge
+
+services:
+  monitoring-cadvisor:
+    image: {{ cadvisor_image }}
+    container_name: monitoring-cadvisor
+    restart: unless-stopped
+    privileged: true
+    devices:
+      - /dev/kmsg:/dev/kmsg
+    ports:
+      - "{{ monitoring_exporter_bind_ip }}:{{ cadvisor_port }}:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    networks:
+      - monitoring-exporters-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  monitoring-node-exporter:
+    image: {{ node_exporter_image }}
+    container_name: monitoring-node-exporter
+    restart: unless-stopped
+    pid: host
+    command:
+      - "--path.rootfs=/host"
+    ports:
+      - "{{ monitoring_exporter_bind_ip }}:{{ node_exporter_port }}:9100"
+    volumes:
+      - /:/host:ro,rslave
+    networks:
+      - monitoring-exporters-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+{% if host_has_postgres | default(false) | bool %}
+  monitoring-postgres-exporter:
+    image: {{ postgres_exporter_image }}
+    container_name: monitoring-postgres-exporter
+    restart: unless-stopped
+    env_file:
+      - {{ monitoring_root }}/exporters/.env
+    environment:
+      - DATA_SOURCE_URI=${POSTGRES_DATA_SOURCE_URI}
+      - DATA_SOURCE_USER=${POSTGRES_DATA_SOURCE_USER}
+      - DATA_SOURCE_PASS=${POSTGRES_DATA_SOURCE_PASS}
+    ports:
+      - "{{ monitoring_exporter_bind_ip }}:{{ postgres_exporter_port }}:9187"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - monitoring-exporters-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+{% endif %}
+
+{% if enable_nvidia_exporter | default(false) | bool %}
+  monitoring-nvidia-gpu-exporter:
+    image: {{ nvidia_gpu_exporter_image }}
+    container_name: monitoring-nvidia-gpu-exporter
+    restart: unless-stopped
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=utility
+    ports:
+      - "{{ monitoring_exporter_bind_ip }}:{{ nvidia_gpu_exporter_port }}:9835"
+    networks:
+      - monitoring-exporters-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+{% endif %}

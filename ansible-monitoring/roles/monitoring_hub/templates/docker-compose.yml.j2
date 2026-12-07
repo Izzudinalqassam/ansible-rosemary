@@ -1,0 +1,81 @@
+# =====================================================================
+# Dikelola oleh Ansible (ansible-monitoring) — Hub Stack (Grafana + Prometheus + Blackbox)
+# =====================================================================
+version: "3.8"
+
+networks:
+  monitoring-hub-net:
+    driver: bridge
+
+services:
+  monitoring-prometheus:
+    image: {{ prometheus_image }}
+    container_name: monitoring-prometheus
+    restart: unless-stopped
+    user: "65534:65534"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time={{ prometheus_retention_time }}"
+      - "--storage.tsdb.retention.size={{ prometheus_retention_size }}"
+      - "--web.enable-lifecycle"
+    ports:
+      - "{{ prometheus_bind_ip }}:{{ prometheus_port }}:9090"
+    volumes:
+      - {{ monitoring_root }}/hub/config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - {{ monitoring_root }}/hub/targets:/etc/prometheus/targets:ro
+      - {{ monitoring_root }}/hub/data/prometheus:/prometheus
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - monitoring-hub-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  monitoring-grafana:
+    image: {{ grafana_image }}
+    container_name: monitoring-grafana
+    restart: unless-stopped
+    user: "472:472"
+    env_file:
+      - {{ monitoring_root }}/hub/.env
+    ports:
+      - "{{ grafana_bind_ip }}:{{ grafana_port }}:3000"
+    volumes:
+      - {{ monitoring_root }}/hub/grafana/provisioning:/etc/grafana/provisioning:ro
+      - {{ monitoring_root }}/hub/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - {{ monitoring_root }}/hub/data/grafana:/var/lib/grafana
+    depends_on:
+      - monitoring-prometheus
+    networks:
+      - monitoring-hub-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  monitoring-blackbox-exporter:
+    image: {{ blackbox_exporter_image }}
+    container_name: monitoring-blackbox-exporter
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/blackbox_exporter/config.yml"
+{% if monitoring_expose_exporters | default(true) | bool %}
+    ports:
+      - "{{ blackbox_exporter_bind_ip | default('127.0.0.1') }}:{{ blackbox_exporter_port }}:9115"
+{% endif %}
+    volumes:
+      - {{ monitoring_root }}/hub/config/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - monitoring-hub-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"

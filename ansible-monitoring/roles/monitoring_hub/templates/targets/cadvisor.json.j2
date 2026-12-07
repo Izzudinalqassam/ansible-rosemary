@@ -1,0 +1,7 @@
+{% set out = [] %}
+{% for h in groups['monitoring_targets'] | default([]) %}
+  {% set hv = hostvars[h] %}
+  {% set ip = 'host.docker.internal' if (hv.target_scrape_ip == target_scrape_ip and (hv.monitoring_exporter_bind_ip | default('0.0.0.0')) == '127.0.0.1') else hv.target_scrape_ip %}
+  {% set _ = out.append({'targets': [ip ~ ':' ~ hv.cadvisor_port], 'labels': {'node': hv.effective_node_label}}) %}
+{% endfor %}
+{{ out | to_nice_json(indent=2) }}

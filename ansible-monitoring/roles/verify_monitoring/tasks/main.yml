@@ -1,6 +1,6 @@
 ---
 # =====================================================================
-# Tujuan: Verifikasi kesehatan Grafana, Prometheus, & target scrape + CSV fleet report
+# Tujuan: Verifikasi kesehatan Grafana, Prometheus, & target scrape di [monitoring_hub] + CSV report
 # Caller: playbooks/deploy-monitoring.yml, playbooks/verify-monitoring.yml
 # Dependensi: role preflight (monitoring_root)
 # Main Functions: cek Grafana /api/health -> cek Prometheus /-/healthy ->
@@ -53,39 +53,45 @@
 - name: Hitung target UP / DOWN & daftar kegagalan
   ansible.builtin.set_fact:
     mon_targets_up: "{{ mon_active_targets | selectattr('health', 'equalto', 'up') | list | length }}"
-    mon_targets_down_list: >-
-      {{
-        mon_active_targets
-        | rejectattr('health', 'equalto', 'up')
-        | map(attribute='labels')
-        | list
-      }}
+    mon_targets_down_items: "{{ mon_active_targets | rejectattr('health', 'equalto', 'up') | list }}"
     mon_failures: >-
       {{
         ([] if (mon_grafana_ok | bool) else ['Grafana tidak sehat di port ' ~ grafana_port]) +
         ([] if (mon_prometheus_ok | bool) else ['Prometheus tidak sehat di port ' ~ prometheus_port])
       }}
 
-- name: Format detail target yang DOWN (jika ada)
+- name: Format detail target yang DOWN (node:job)
   ansible.builtin.set_fact:
-    mon_targets_down: "{{ mon_targets_down_list | length }}"
-    mon_down_jobs: >-
+    mon_targets_down: "{{ mon_targets_down_items | length }}"
+    mon_down_details: >-
       {{
-        mon_targets_down_list
-        | map(attribute='job')
-        | unique
+        mon_targets_down_items
+        | map('extract', {'labels': None})
         | list
       }}
+  when: false
+
+- name: Set daftar target DOWN (node:job)
+  ansible.builtin.set_fact:
+    mon_targets_down: "{{ mon_targets_down_items | length }}"
+    mon_down_details: >-
+      {%- set items = [] -%}
+      {%- for t in mon_targets_down_items -%}
+        {%- set n = t.labels.node | default(t.labels.instance | default('hub')) -%}
+        {%- set j = t.labels.job | default('unknown') -%}
+        {%- set _ = items.append(n ~ ':' ~ j) -%}
+      {%- endfor -%}
+      {{ items | unique }}
 
 - name: Tampilkan hasil verifikasi monitoring
   ansible.builtin.debug:
     msg:
       - "===================================================="
-      - "HASIL VERIFIKASI MONITORING — {{ inventory_hostname }}"
+      - "HASIL VERIFIKASI MONITORING HUB — {{ inventory_hostname }}"
       - "===================================================="
       - "Grafana        : {{ '✅ OK -> http://' ~ mon_public_host ~ ':' ~ grafana_port if (mon_grafana_ok | bool) else '❌ GAGAL (port ' ~ grafana_port ~ ')' }}"
       - "Prometheus     : {{ '✅ OK -> http://' ~ mon_public_host ~ ':' ~ prometheus_port if (mon_prometheus_ok | bool) else '❌ GAGAL (port ' ~ prometheus_port ~ ')' }}"
-      - "Targets Active : UP={{ mon_targets_up }}, DOWN={{ mon_targets_down }}{{ ' (' ~ (mon_down_jobs | join(', ')) ~ ')' if (mon_targets_down | int) > 0 else '' }}"
+      - "Targets Active : UP={{ mon_targets_up }}, DOWN={{ mon_targets_down }}{{ ' (' ~ (mon_down_details | join(', ')) ~ ')' if (mon_targets_down | int) > 0 else '' }}"
       - "===================================================="
 
 - name: Laporan fleet monitoring (CSV di control node)
@@ -114,13 +120,13 @@
         dest: "{{ mon_report_file }}"
         mode: "0644"
         content: |
-          host,status,grafana_url,prometheus_url,targets_up,targets_down,failures
+          host,status,grafana_url,prometheus_url,targets_up,targets_down,down_details,failures
           {% for h in ansible_play_hosts_all %}
           {% set hv = hostvars[h] %}
           {% if hv.mon_failures is not defined %}
-          {{ h }},UNREACHABLE,-,-,-,-,"tidak bisa diverifikasi (SSH/sudo gagal)"
+          {{ h }},UNREACHABLE,-,-,-,-,-,"tidak bisa diverifikasi (SSH/sudo gagal)"
           {% else %}
-          {{ h }},{{ 'OK' if hv.mon_failures | length == 0 else 'FAILED' }},http://{{ hv.mon_public_host }}:{{ hv.grafana_port }},http://{{ hv.mon_public_host }}:{{ hv.prometheus_port }},{{ hv.mon_targets_up | default(0) }},{{ hv.mon_targets_down | default(0) }},"{{ hv.mon_failures | join('; ') }}"
+          {{ h }},{{ 'OK' if hv.mon_failures | length == 0 else 'FAILED' }},http://{{ hv.mon_public_host }}:{{ hv.grafana_port }},http://{{ hv.mon_public_host }}:{{ hv.prometheus_port }},{{ hv.mon_targets_up | default(0) }},{{ hv.mon_targets_down | default(0) }},"{{ (hv.mon_down_details | default([])) | join('; ') }}","{{ hv.mon_failures | join('; ') }}"
           {% endif %}
           {% endfor %}
       check_mode: false
@@ -129,7 +135,7 @@
       ansible.builtin.debug:
         msg:
           - "================= RINGKASAN FLEET MONITORING ================="
-          - "Total host     : {{ ansible_play_hosts_all | length }}"
+          - "Total Hub      : {{ ansible_play_hosts_all | length }} | Targets terdaftar: {{ (groups['monitoring_targets'] | default([])) | length }}"
           - "✅ OK          : {{ mon_fleet_ok | length }}"
           - "❌ FAILED      : {{ mon_fleet_failed | length }} {{ mon_fleet_failed if mon_fleet_failed else '' }}"
           - "⚠️  UNREACHABLE : {{ mon_fleet_unreachable | length }} {{ mon_fleet_unreachable if mon_fleet_unreachable else '' }}"
@@ -138,5 +144,5 @@
 
 - name: "STOP — verifikasi monitoring gagal"
   ansible.builtin.fail:
-    msg: "❌ Monitoring stack bermasalah di {{ inventory_hostname }}: {{ mon_failures | join('; ') }}"
+    msg: "❌ Monitoring Hub bermasalah di {{ inventory_hostname }}: {{ mon_failures | join('; ') }}"
   when: mon_failures | length > 0

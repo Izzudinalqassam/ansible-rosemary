@@ -1,21 +1,33 @@
 ---
 # =====================================================================
-# Tujuan: Deploy stack monitoring Grafana + Prometheus + Exporters per batch
-# Prasyarat: Docker & Docker Compose terinstall di server target
+# Tujuan: Deploy stack monitoring lengkap (Exporters di Targets -> Hub terpusat)
+# Prasyarat: Docker & Docker Compose terinstall di semua server
 # Jalankan: ansible-playbook playbooks/deploy-monitoring.yml
-# Custom batch: ansible-playbook playbooks/deploy-monitoring.yml -e "deploy_batch_size=10"
-# Side Effects: Render config di monitoring_root, start container monitoring-*,
-#               tulis laporan CSV ke reports/
+# Custom batch exporters: ansible-playbook playbooks/deploy-monitoring.yml -e "deploy_batch_size=10"
+# Side Effects: Start exporter di [monitoring_targets], start Hub & render targets di [monitoring_hub], tulis CSV
 # =====================================================================
 
-- name: "Deploy & Verifikasi Stack Monitoring VisionAIre"
-  hosts: monitoring_servers
+- name: "[1/2] Deploy Exporters di Server Target"
+  hosts: monitoring_targets
   become: true
   gather_facts: true
   serial: "{{ deploy_batch_size | default(5) }}"
   max_fail_percentage: "{{ deploy_max_fail_percentage | default(30) }}"
-  tags: [monitoring, deploy]
+  tags: [monitoring, deploy, exporters]
+  vars:
+    preflight_mode: "exporters"
   roles:
     - preflight
-    - monitoring_stack
+    - monitoring_exporters
+
+- name: "[2/2] Deploy Hub (Grafana + Prometheus + Blackbox) & Verifikasi"
+  hosts: monitoring_hub
+  become: true
+  gather_facts: true
+  tags: [monitoring, deploy, hub]
+  vars:
+    preflight_mode: "hub"
+  roles:
+    - preflight
+    - monitoring_hub
     - verify_monitoring

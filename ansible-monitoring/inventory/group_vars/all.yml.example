@@ -28,10 +28,13 @@ prometheus_retention_time: "15d"
 prometheus_retention_size: "5GB"
 prometheus_scrape_interval: "15s"
 
-# Expose port exporter ke host (false = hanya internal Docker network monitoring-net)
+# Expose port exporter ke host (wajib true untuk mode multi-server agar Hub bisa scrape)
 monitoring_expose_exporters: true
-# "127.0.0.1" = hanya akses lokal host; ubah ke "0.0.0.0" jika diakses Prometheus eksternal
-monitoring_exporter_bind_ip: "127.0.0.1"
+# "0.0.0.0" = Hub di server lain bisa scrape exporter (amankan port via firewall ke IP Hub)
+# Ubah ke "127.0.0.1" jika semua jalan all-in-one di 1 server saja
+monitoring_exporter_bind_ip: "0.0.0.0"
+# Port bind blackbox-exporter di Hub (cukup localhost karena di-scrape Prometheus Hub)
+blackbox_exporter_bind_ip: "127.0.0.1"
 
 cadvisor_port: 18080
 node_exporter_port: 19100
@@ -53,7 +56,10 @@ nvidia_gpu_exporter_image: "utkuozdemir/nvidia_gpu_exporter:1.2.1"
 # true   = wajib aktifkan; false = matikan (CPU-only)
 monitor_nvidia_gpu: "auto"
 
-# --- Target container VisionAIre (override per host di hosts.ini jika beda port) ---
+# --- Target container VisionAIre (override per host di hosts.ini jika beda service/port) ---
+# Daftar service aktif per host (pisahkan koma): postgres,v4,fremisn,lenz (atau "none")
+services: "postgres,v4,fremisn,lenz"
+
 # 1. PostgreSQL / TimescaleDB
 postgres_enabled: true
 postgres_container_name: "timescaledb"

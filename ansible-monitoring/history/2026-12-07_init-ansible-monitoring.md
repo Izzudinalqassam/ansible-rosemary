@@ -34,3 +34,30 @@ ansible-playbook playbooks/remove-monitoring.yml --syntax-check
 
 ## Catatan / TODO
 - Isi credential asli (`grafana_admin_password`, `postgres_password`, `ansible_ssh_pass`/`ansible_become_pass`) di `inventory/group_vars/all.yml` (disarankan pakai `ansible-vault`) dan IP target di `inventory/hosts.ini`, lalu jalankan canary deploy ke 1 server.
+
+---
+
+# Upgrade: Arsitektur Hub-and-Spoke Dinamis (`[monitoring_hub]` + `[monitoring_targets]`)
+
+## Tujuan
+Mendukung pemisahan Grafana/Prometheus di server yang load-nya sepi (`[monitoring_hub]`), layanan container terpisah di berbagai server (`[monitoring_targets]`), serta penambahan dinamis untuk 5, 10, hingga 20+ server.
+
+## Perubahan
+- `inventory/hosts.ini.example` & `group_vars/all.yml.example`: pisahkan `[monitoring_hub]` dan `[monitoring_targets]`, tambah `services`, `node_label`, `monitoring_exporter_bind_ip: "0.0.0.0"`, dan `blackbox_exporter_bind_ip: "127.0.0.1"`.
+- `roles/preflight/tasks/main.yml`: parsing `services` per host (`host_has_postgres`, `host_has_v4`, `host_has_fremisn`, `host_has_lenz`), `effective_node_label`, `target_scrape_ip`, dan port conflict check sesuai `preflight_mode` (`exporters` / `hub` / `all`).
+- `roles/monitoring_exporters/`: stack exporter ringan untuk `[monitoring_targets]` (`node-exporter`, `cadvisor`, opsional `postgres-exporter`, opsional `nvidia-gpu-exporter`).
+- `roles/monitoring_hub/`: Grafana + Prometheus + Blackbox dengan `file_sd_configs` (`targets/{node,cadvisor,postgres,nvidia_gpu,fremisn_metrics,probes_tcp,probes_http}.json`), `tasks/render_targets.yml`, dan dashboard `VisionAIre Fleet Overview` dengan variabel `$node`.
+- `playbooks/`: tambah `deploy-exporters.yml` dan `sync-targets.yml`; update `deploy-monitoring.yml`, `verify-monitoring.yml`, dan `remove-monitoring.yml`.
+- `roles/verify_monitoring/tasks/main.yml`: laporkan target DOWN berformat `node:job` di output & CSV.
+
+## Command penting
+```bash
+ansible-playbook playbooks/deploy-monitoring.yml
+ansible-playbook playbooks/deploy-exporters.yml --limit <new_host>
+ansible-playbook playbooks/sync-targets.yml
+```
+
+## Verifikasi
+- `--syntax-check` dan `--list-tasks` lulus untuk 5 playbook (`deploy-monitoring.yml`, `deploy-exporters.yml`, `sync-targets.yml`, `verify-monitoring.yml`, `remove-monitoring.yml`).
+- Simulasi Jinja2 untuk skenario 5 server terpisah (srv1 `v4:4044`, srv2 `fremisn:4005`, srv3 `hub`, srv4 `lenz:4003`, srv5 `postgres:5435`) dan 10 server campuran seluruhnya menghasilkan YAML & JSON valid dengan target dan port yang tepat.
+- `git check-ignore` & `git diff --check` bersih.

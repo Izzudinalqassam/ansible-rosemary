@@ -1,31 +1,38 @@
 ---
 # =====================================================================
-# Tujuan: Hentikan stack monitoring (opsional hapus data jika remove_monitoring_data=true)
+# Tujuan: Hentikan stack monitoring (Hub & Exporters) di semua host
 # Jalankan: ansible-playbook playbooks/remove-monitoring.yml
 # Hapus permanen beserta data: ansible-playbook playbooks/remove-monitoring.yml -e "remove_monitoring_data=true"
 # Side Effects: Stop & hapus container monitoring-*; hapus {{ monitoring_root }} jika remove_monitoring_data=true
 # =====================================================================
 
-- name: "Hapus Stack Monitoring VisionAIre"
-  hosts: monitoring_servers
+- name: "Hapus Stack Monitoring VisionAIre (Hub & Exporters)"
+  hosts: monitoring_hub:monitoring_targets
   become: true
   gather_facts: false
   tags: [remove]
   vars:
+    preflight_mode: "all"
     preflight_check_ports: false
   roles:
     - preflight
   tasks:
-    - name: Cek apakah docker-compose.yml ada di {{ monitoring_root }}
+    - name: Cek compose di {{ monitoring_root }}/hub dan {{ monitoring_root }}/exporters
       ansible.builtin.stat:
-        path: "{{ monitoring_root }}/docker-compose.yml"
-      register: mon_compose_file
+        path: "{{ monitoring_root }}/{{ item }}/docker-compose.yml"
+      loop:
+        - hub
+        - exporters
+      register: mon_compose_files
 
     - name: Hentikan & hapus container monitoring ({{ compose_cmd }} down)
       ansible.builtin.command: "{{ compose_cmd }} down --remove-orphans"
       args:
-        chdir: "{{ monitoring_root }}"
-      when: mon_compose_file.stat.exists
+        chdir: "{{ monitoring_root }}/{{ item.item }}"
+      loop: "{{ mon_compose_files.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stat.exists
 
     - name: Hapus seluruh folder & data monitoring (remove_monitoring_data=true)
       ansible.builtin.file:

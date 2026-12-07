@@ -1,10 +1,11 @@
 ---
 # =====================================================================
-# Tujuan: Pre-flight check sebelum deploy/verify/remove monitoring stack
-# Caller: playbooks/deploy-monitoring.yml, verify-monitoring.yml, remove-monitoring.yml
+# Tujuan: Pre-flight check sebelum deploy/sync/verify/remove monitoring
+# Caller: playbooks/deploy-monitoring.yml, deploy-exporters.yml, sync-targets.yml,
+#         verify-monitoring.yml, remove-monitoring.yml
 # Dependensi: Docker daemon, docker compose / docker-compose, sysfs, ss
 # Main Functions: cek Docker -> deteksi compose -> set monitoring_root ->
-#                 deteksi GPU NVIDIA -> cek konflik port host
+#                 parse services per host -> deteksi GPU -> cek konflik port
 # Side Effects: None (read-only checks)
 # =====================================================================
 
@@ -52,9 +53,23 @@
     path: /data
   register: preflight_data_dir
 
-- name: Set monitoring_root
+- name: Set monitoring_root & identitas host
   ansible.builtin.set_fact:
     monitoring_root: "{{ monitoring_root_if_data_exists if preflight_data_dir.stat.exists else monitoring_root_if_no_data }}"
+    effective_node_label: "{{ node_label | default(inventory_hostname) }}"
+    target_scrape_ip: "{{ scrape_ip | default(ansible_host | default(inventory_hostname)) }}"
+    parsed_services: >-
+      {{
+        [] if ((services | default('postgres,v4,fremisn,lenz') | string | trim | lower) in ['', 'none'])
+        else (services | default('postgres,v4,fremisn,lenz') | string | split(',') | map('trim') | map('lower') | reject('equalto', '') | reject('equalto', 'none') | list)
+      }}
+
+- name: Set flag service aktif di host ini
+  ansible.builtin.set_fact:
+    host_has_postgres: "{{ ('postgres' in parsed_services) and (postgres_enabled | default(true) | bool) }}"
+    host_has_v4: "{{ ('v4' in parsed_services) and (v4_enabled | default(true) | bool) }}"
+    host_has_fremisn: "{{ ('fremisn' in parsed_services) and (fremisn_enabled | default(true) | bool) }}"
+    host_has_lenz: "{{ ('lenz' in parsed_services) and (lenz_enabled | default(true) | bool) }}"
 
 - name: Deteksi GPU NVIDIA via sysfs (vendor 0x10de, class display)
   ansible.builtin.shell: |
@@ -68,6 +83,7 @@
   register: preflight_gpu_sysfs
   changed_when: false
   check_mode: false
+  when: (preflight_mode | default('all')) != 'hub'
 
 - name: Cek nvidia-smi aktif (jika ada GPU)
   ansible.builtin.command: nvidia-smi -L
@@ -75,52 +91,73 @@
   changed_when: false
   failed_when: false
   check_mode: false
-  when: (preflight_gpu_sysfs.stdout | trim | length) > 0
+  when:
+    - (preflight_mode | default('all')) != 'hub'
+    - (preflight_gpu_sysfs.stdout | default('') | trim | length) > 0
 
 - name: Set enable_nvidia_exporter
   ansible.builtin.set_fact:
-    has_nvidia_gpu_ready: "{{ ((preflight_gpu_sysfs.stdout | trim | length) > 0) and ((preflight_nvidia_smi.rc | default(1)) == 0) }}"
+    has_nvidia_gpu_ready: "{{ ((preflight_gpu_sysfs.stdout | default('') | trim | length) > 0) and ((preflight_nvidia_smi.rc | default(1)) == 0) }}"
     enable_nvidia_exporter: >-
       {{
-        true if ((monitor_nvidia_gpu | default('auto') | string | lower) == 'true')
-        else (false if ((monitor_nvidia_gpu | default('auto') | string | lower) == 'false')
-              else (((preflight_gpu_sysfs.stdout | trim | length) > 0) and ((preflight_nvidia_smi.rc | default(1)) == 0)))
+        false if (preflight_mode | default('all')) == 'hub'
+        else (
+          true if ((monitor_nvidia_gpu | default('auto') | string | lower) == 'true')
+          else (false if ((monitor_nvidia_gpu | default('auto') | string | lower) == 'false')
+                else (((preflight_gpu_sysfs.stdout | default('') | trim | length) > 0) and ((preflight_nvidia_smi.rc | default(1)) == 0)))
+        )
       }}
 
 - name: Info preflight server
   ansible.builtin.debug:
     msg:
-      - "Monitoring root : {{ monitoring_root }}"
-      - "Compose cmd     : {{ compose_cmd }} (v1={{ compose_is_v1 }})"
-      - "NVIDIA Exporter : {{ '✅ aktif' if enable_nvidia_exporter | bool else '⏭️  skip (CPU-only / disabled)' }}"
+      - "Mode            : {{ preflight_mode | default('all') }} | Node Label: {{ effective_node_label }} ({{ target_scrape_ip }})"
+      - "Monitoring root : {{ monitoring_root }} | Compose: {{ compose_cmd }} (v1={{ compose_is_v1 }})"
+      - "Services host   : {{ parsed_services | join(', ') if parsed_services | length > 0 else '(none)' }}"
+      - "NVIDIA Exporter : {{ '✅ aktif' if enable_nvidia_exporter | bool else '⏭️  skip' }}"
 
-# --- Cek konflik port host (hanya saat deploy) ---
+# --- Cek konflik port host (sesuai preflight_mode: exporters / hub / all) ---
 - name: Cek konflik port host dengan proses non-monitoring
   when: preflight_check_ports | default(true) | bool
   block:
-    - name: Kumpulkan port host yang akan dipakai stack monitoring
+    - name: Kumpulkan daftar port sesuai mode ({{ preflight_mode | default('all') }})
       ansible.builtin.set_fact:
-        monitoring_ports_to_check: >-
+        _hub_ports: >-
           {{
             [
               {'var': 'grafana_port', 'port': (grafana_port | int)},
               {'var': 'prometheus_port', 'port': (prometheus_port | int)}
             ] + (
-              [
-                {'var': 'cadvisor_port', 'port': (cadvisor_port | int)},
-                {'var': 'node_exporter_port', 'port': (node_exporter_port | int)},
-                {'var': 'blackbox_exporter_port', 'port': (blackbox_exporter_port | int)}
-              ] +
-              ([{'var': 'postgres_exporter_port', 'port': (postgres_exporter_port | int)}] if (postgres_enabled | default(true) | bool) else []) +
-              ([{'var': 'nvidia_gpu_exporter_port', 'port': (nvidia_gpu_exporter_port | int)}] if (enable_nvidia_exporter | bool) else [])
+              [{'var': 'blackbox_exporter_port', 'port': (blackbox_exporter_port | int)}]
               if (monitoring_expose_exporters | default(true) | bool)
               else []
             )
           }}
+        _exporter_ports: >-
+          {{
+            (
+              [
+                {'var': 'cadvisor_port', 'port': (cadvisor_port | int)},
+                {'var': 'node_exporter_port', 'port': (node_exporter_port | int)}
+              ] +
+              ([{'var': 'postgres_exporter_port', 'port': (postgres_exporter_port | int)}] if (host_has_postgres | bool) else []) +
+              ([{'var': 'nvidia_gpu_exporter_port', 'port': (nvidia_gpu_exporter_port | int)}] if (enable_nvidia_exporter | bool) else [])
+            )
+            if (monitoring_expose_exporters | default(true) | bool)
+            else []
+          }}
+
+    - name: Set daftar port host yang akan dicek
+      ansible.builtin.set_fact:
+        monitoring_ports_to_check: >-
+          {{
+            _exporter_ports if (preflight_mode | default('all')) == 'exporters'
+            else (_hub_ports if (preflight_mode | default('all')) == 'hub' else (_hub_ports + _exporter_ports))
+          }}
 
     - name: Ambil port yang sudah dipakai container monitoring-* (diabaikan)
       ansible.builtin.shell: |
-        docker ps --filter "name=^/monitoring-" --format '{{ "{{" }}.Ports{{ "}}" }}' 2>/dev/null \
+        docker ps --filter "name=^/monitoring-" --format '{% raw %}{{.Ports}}{% endraw %}' 2>/dev/null \
           | grep -oE ':[0-9]+->' | tr -d ':->' | sort -u || true
       register: monitoring_own_ports
       changed_when: false

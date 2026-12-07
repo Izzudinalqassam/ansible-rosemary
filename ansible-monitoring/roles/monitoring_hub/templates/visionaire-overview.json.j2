@@ -1,6 +1,6 @@
 {# =====================================================================
-   Tujuan: Dashboard Grafana VisionAIre (RED + USE layout, auto-provisioned)
-   Caller: roles/monitoring_stack/tasks/main.yml
+   Tujuan: Dashboard Grafana VisionAIre Multi-Node (RED + USE + filter $node)
+   Caller: roles/monitoring_hub/tasks/main.yml
    ===================================================================== #}
 {% set watched_containers = [postgres_container_name, v4_container_name, fremisn_container_name, lenz_container_name] + (extra_container_names | default([])) %}
 {% set container_regex = '^/(' ~ (watched_containers | reject('equalto', '') | unique | join('|')) ~ ')$' %}
@@ -13,28 +13,60 @@
   "links": [],
   "refresh": "30s",
   "schemaVersion": 39,
-  "tags": ["visionaire", "docker", "postgres", "gpu"],
-  "templating": { "list": [] },
+  "tags": ["visionaire", "docker", "postgres", "gpu", "multi-node"],
+  "templating": {
+    "list": [
+      {
+        "name": "node",
+        "label": "Node",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+        "query": { "query": "label_values(up{job=\"node-exporter\"}, node)", "refId": "StandardVariableQuery" },
+        "definition": "label_values(up{job=\"node-exporter\"}, node)",
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": { "selected": true, "text": ["All"], "value": ["$__all"] },
+        "refresh": 2,
+        "sort": 1
+      }
+    ]
+  },
   "time": { "from": "now-1h", "to": "now" },
   "timezone": "browser",
-  "title": "VisionAIre Services Overview",
+  "title": "VisionAIre Fleet Overview",
   "uid": "visionaire-overview",
-  "version": 1,
+  "version": 2,
   "panels": [
     {
       "type": "row",
-      "title": "Service Availability & Probe Latency",
+      "title": "Fleet & Service Availability",
       "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
       "collapsed": false,
       "id": 100
     },
     {
+      "id": 19,
+      "type": "stat",
+      "title": "Nodes Up",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+      "targets": [{ "expr": "count(up{job=\"node-exporter\",node=~\"$node\"} == 1) or vector(0)", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
       "id": 1,
       "type": "stat",
-      "title": "Postgres ({{ postgres_container_name }}:{{ postgres_port }}) Up",
+      "title": "Postgres ({{ postgres_container_name }}) Up",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
-      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 1 },
-      "targets": [{ "expr": "pg_up", "refId": "A" }],
+      "gridPos": { "h": 4, "w": 5, "x": 4, "y": 1 },
+      "targets": [{ "expr": "pg_up{node=~\"$node\"}", "legendFormat": "{% raw %}{{node}} (:{{target_port}}){% endraw %}", "refId": "A" }],
       "fieldConfig": {
         "defaults": {
           "mappings": [
@@ -49,10 +81,10 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "VisionAIre v4 ({{ v4_container_name }}:{{ v4_port }}) Up",
+      "title": "VisionAIre v4 Up",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
-      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 1 },
-      "targets": [{ "expr": "probe_success{service=\"{{ v4_container_name }}\"}", "refId": "A" }],
+      "gridPos": { "h": 4, "w": 5, "x": 9, "y": 1 },
+      "targets": [{ "expr": "probe_success{service=\"{{ v4_container_name }}\",node=~\"$node\"}", "legendFormat": "{% raw %}{{node}} (:{{target_port}}){% endraw %}", "refId": "A" }],
       "fieldConfig": {
         "defaults": {
           "mappings": [
@@ -67,10 +99,10 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Fremis-N ({{ fremisn_container_name }}:{{ fremisn_port }}) Up",
+      "title": "Fremis-N Up",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
-      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 1 },
-      "targets": [{ "expr": "probe_success{service=\"{{ fremisn_container_name }}\"}", "refId": "A" }],
+      "gridPos": { "h": 4, "w": 5, "x": 14, "y": 1 },
+      "targets": [{ "expr": "probe_success{service=\"{{ fremisn_container_name }}\",node=~\"$node\"}", "legendFormat": "{% raw %}{{node}} (:{{target_port}}){% endraw %}", "refId": "A" }],
       "fieldConfig": {
         "defaults": {
           "mappings": [
@@ -85,10 +117,10 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Lenz Dashboard ({{ lenz_container_name }}:{{ lenz_port }}) Up",
+      "title": "Lenz Dashboard Up",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 1 },
-      "targets": [{ "expr": "probe_success{service=\"{{ lenz_container_name }}\"}", "refId": "A" }],
+      "gridPos": { "h": 4, "w": 5, "x": 19, "y": 1 },
+      "targets": [{ "expr": "probe_success{service=\"{{ lenz_container_name }}\",node=~\"$node\"}", "legendFormat": "{% raw %}{{node}} (:{{target_port}}){% endraw %}", "refId": "A" }],
       "fieldConfig": {
         "defaults": {
           "mappings": [
@@ -106,7 +138,7 @@
       "title": "Service Probe Latency (ms)",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 6, "w": 24, "x": 0, "y": 5 },
-      "targets": [{ "expr": "probe_duration_seconds * 1000", "legendFormat": "{% raw %}{{service}} (:{{target_port}}){% endraw %}", "refId": "A" }],
+      "targets": [{ "expr": "probe_duration_seconds{node=~\"$node\"} * 1000", "legendFormat": "{% raw %}{{node}} — {{service}} (:{{target_port}}){% endraw %}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "ms" }, "overrides": [] }
     },
     {
@@ -122,7 +154,7 @@
       "title": "Container CPU Usage (%)",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 7, "w": 8, "x": 0, "y": 12 },
-      "targets": [{ "expr": "rate(container_cpu_usage_seconds_total{name=~\"{{ container_regex }}\"}[1m]) * 100", "legendFormat": "{% raw %}{{name}}{% endraw %}", "refId": "A" }],
+      "targets": [{ "expr": "rate(container_cpu_usage_seconds_total{node=~\"$node\",name=~\"{{ container_regex }}\"}[1m]) * 100", "legendFormat": "{% raw %}{{node}} — {{name}}{% endraw %}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "percent" }, "overrides": [] }
     },
     {
@@ -131,7 +163,7 @@
       "title": "Container Memory Usage (MiB)",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 7, "w": 8, "x": 8, "y": 12 },
-      "targets": [{ "expr": "container_memory_working_set_bytes{name=~\"{{ container_regex }}\"} / 1024 / 1024", "legendFormat": "{% raw %}{{name}}{% endraw %}", "refId": "A" }],
+      "targets": [{ "expr": "container_memory_working_set_bytes{node=~\"$node\",name=~\"{{ container_regex }}\"} / 1024 / 1024", "legendFormat": "{% raw %}{{node}} — {{name}}{% endraw %}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "mbytes" }, "overrides": [] }
     },
     {
@@ -141,8 +173,8 @@
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 7, "w": 8, "x": 16, "y": 12 },
       "targets": [
-        { "expr": "rate(container_network_receive_bytes_total{name=~\"{{ container_regex }}\"}[1m]) / 1024", "legendFormat": "{% raw %}{{name}} RX{% endraw %}", "refId": "A" },
-        { "expr": "rate(container_network_transmit_bytes_total{name=~\"{{ container_regex }}\"}[1m]) / 1024", "legendFormat": "{% raw %}{{name}} TX{% endraw %}", "refId": "B" }
+        { "expr": "rate(container_network_receive_bytes_total{node=~\"$node\",name=~\"{{ container_regex }}\"}[1m]) / 1024", "legendFormat": "{% raw %}{{node}} — {{name}} RX{% endraw %}", "refId": "A" },
+        { "expr": "rate(container_network_transmit_bytes_total{node=~\"$node\",name=~\"{{ container_regex }}\"}[1m]) / 1024", "legendFormat": "{% raw %}{{node}} — {{name}} TX{% endraw %}", "refId": "B" }
       ],
       "fieldConfig": { "defaults": { "unit": "KBs" }, "overrides": [] }
     },
@@ -160,8 +192,8 @@
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 7, "w": 12, "x": 0, "y": 20 },
       "targets": [
-        { "expr": "sum(pg_stat_activity_count)", "legendFormat": "Active Connections", "refId": "A" },
-        { "expr": "pg_settings_max_connections", "legendFormat": "Max Connections", "refId": "B" }
+        { "expr": "sum by (node) (pg_stat_activity_count{node=~\"$node\"})", "legendFormat": "{% raw %}{{node}} Active{% endraw %}", "refId": "A" },
+        { "expr": "pg_settings_max_connections{node=~\"$node\"}", "legendFormat": "{% raw %}{{node}} Max{% endraw %}", "refId": "B" }
       ],
       "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
     },
@@ -172,8 +204,8 @@
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 7, "w": 12, "x": 12, "y": 20 },
       "targets": [
-        { "expr": "sum(rate(pg_stat_database_xact_commit[1m]))", "legendFormat": "Commits/s", "refId": "A" },
-        { "expr": "sum(rate(pg_stat_database_xact_rollback[1m]))", "legendFormat": "Rollbacks/s", "refId": "B" }
+        { "expr": "sum by (node) (rate(pg_stat_database_xact_commit{node=~\"$node\"}[1m]))", "legendFormat": "{% raw %}{{node}} Commits/s{% endraw %}", "refId": "A" },
+        { "expr": "sum by (node) (rate(pg_stat_database_xact_rollback{node=~\"$node\"}[1m]))", "legendFormat": "{% raw %}{{node}} Rollbacks/s{% endraw %}", "refId": "B" }
       ],
       "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
     },
@@ -183,7 +215,7 @@
       "title": "Database Size (MiB)",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 7, "w": 12, "x": 0, "y": 27 },
-      "targets": [{ "expr": "pg_database_size_bytes / 1024 / 1024", "legendFormat": "{% raw %}{{datname}}{% endraw %}", "refId": "A" }],
+      "targets": [{ "expr": "pg_database_size_bytes{node=~\"$node\"} / 1024 / 1024", "legendFormat": "{% raw %}{{node}} — {{datname}}{% endraw %}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "mbytes" }, "overrides": [] }
     },
     {
@@ -192,7 +224,7 @@
       "title": "Buffer Cache Hit Ratio (%)",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 7, "w": 12, "x": 12, "y": 27 },
-      "targets": [{ "expr": "(sum(rate(pg_stat_database_blks_hit[5m])) / (sum(rate(pg_stat_database_blks_hit[5m])) + sum(rate(pg_stat_database_blks_read[5m])))) * 100", "legendFormat": "Cache Hit %", "refId": "A" }],
+      "targets": [{ "expr": "(sum by (node) (rate(pg_stat_database_blks_hit{node=~\"$node\"}[5m])) / (sum by (node) (rate(pg_stat_database_blks_hit{node=~\"$node\"}[5m])) + sum by (node) (rate(pg_stat_database_blks_read{node=~\"$node\"}[5m])))) * 100", "legendFormat": "{% raw %}{{node}} Cache Hit %{% endraw %}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] }
     },
     {
@@ -208,7 +240,7 @@
       "title": "Host CPU (%)",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 7, "w": 8, "x": 0, "y": 35 },
-      "targets": [{ "expr": "100 - (avg(rate(node_cpu_seconds_total{mode=\"idle\"}[1m])) * 100)", "legendFormat": "CPU %", "refId": "A" }],
+      "targets": [{ "expr": "100 - (avg by (node) (rate(node_cpu_seconds_total{node=~\"$node\",mode=\"idle\"}[1m])) * 100)", "legendFormat": "{% raw %}{{node}}{% endraw %}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] }
     },
     {
@@ -217,7 +249,7 @@
       "title": "Host Memory (%)",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 7, "w": 8, "x": 8, "y": 35 },
-      "targets": [{ "expr": "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100", "legendFormat": "Memory %", "refId": "A" }],
+      "targets": [{ "expr": "(1 - (node_memory_MemAvailable_bytes{node=~\"$node\"} / node_memory_MemTotal_bytes{node=~\"$node\"})) * 100", "legendFormat": "{% raw %}{{node}}{% endraw %}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] }
     },
     {
@@ -226,7 +258,7 @@
       "title": "Disk Usage (%) (/ & /data)",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 7, "w": 8, "x": 16, "y": 35 },
-      "targets": [{ "expr": "(1 - (node_filesystem_avail_bytes{mountpoint=~\"/|/data\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{mountpoint=~\"/|/data\",fstype!~\"tmpfs|overlay\"})) * 100", "legendFormat": "{% raw %}{{mountpoint}}{% endraw %}", "refId": "A" }],
+      "targets": [{ "expr": "(1 - (node_filesystem_avail_bytes{node=~\"$node\",mountpoint=~\"/|/data\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{node=~\"$node\",mountpoint=~\"/|/data\",fstype!~\"tmpfs|overlay\"})) * 100", "legendFormat": "{% raw %}{{node}} {{mountpoint}}{% endraw %}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] }
     },
     {
@@ -235,7 +267,7 @@
       "title": "GPU Utilization (%)",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 7, "w": 8, "x": 0, "y": 42 },
-      "targets": [{ "expr": "nvidia_smi_utilization_gpu_ratio * 100", "legendFormat": "{% raw %}GPU {{uuid}}{% endraw %}", "refId": "A" }],
+      "targets": [{ "expr": "nvidia_smi_utilization_gpu_ratio{node=~\"$node\"} * 100", "legendFormat": "{% raw %}{{node}} GPU {{uuid}}{% endraw %}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] }
     },
     {
@@ -244,7 +276,7 @@
       "title": "GPU Memory Used (MiB)",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 7, "w": 8, "x": 8, "y": 42 },
-      "targets": [{ "expr": "nvidia_smi_memory_used_bytes / 1024 / 1024", "legendFormat": "{% raw %}GPU {{uuid}}{% endraw %}", "refId": "A" }],
+      "targets": [{ "expr": "nvidia_smi_memory_used_bytes{node=~\"$node\"} / 1024 / 1024", "legendFormat": "{% raw %}{{node}} GPU {{uuid}}{% endraw %}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "mbytes" }, "overrides": [] }
     },
     {
@@ -253,7 +285,7 @@
       "title": "GPU Temperature (°C)",
       "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
       "gridPos": { "h": 7, "w": 8, "x": 16, "y": 42 },
-      "targets": [{ "expr": "nvidia_smi_temperature_gpu", "legendFormat": "{% raw %}GPU {{uuid}}{% endraw %}", "refId": "A" }],
+      "targets": [{ "expr": "nvidia_smi_temperature_gpu{node=~\"$node\"}", "legendFormat": "{% raw %}{{node}} GPU {{uuid}}{% endraw %}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "celsius" }, "overrides": [] }
     }
   ]

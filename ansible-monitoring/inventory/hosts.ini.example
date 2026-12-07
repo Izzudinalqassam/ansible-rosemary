@@ -1,14 +1,27 @@
 # =====================================================================
 # Contoh inventory/hosts.ini — salin tanpa .example lalu isi IP server
-# Semua port monitoring & port container bisa di-override per host!
+# Arsitektur Hub-and-Spoke (bisa 1 server all-in-one, 5 server terpisah, atau 10-20+ server)
 # =====================================================================
 
-[monitoring_servers]
-# Server standar (pakai semua port default dari group_vars/all.yml)
+# 1. Server PUSAT (Grafana + Prometheus + Blackbox) — pilih server yang load-nya sepi
+[monitoring_hub]
+# 10.0.0.3 grafana_port=13000 prometheus_port=19090
+
+# 2. Server TARGET yang dipantau (isi 1, 5, 10, 20+ server secara dinamis)
+# Variabel per-host yang bisa di-override:
+#   node_label    = nama tampil di Grafana (default: inventory_hostname)
+#   services      = daftar service di host tsb: postgres,v4,fremisn,lenz (atau "none")
+#   postgres_port, v4_port, fremisn_port, lenz_port, cadvisor_port, node_exporter_port, ...
+[monitoring_targets]
+# --- Contoh Skenario 5 Server Terpisah ---
+# 10.0.0.1 node_label=srv1-v4      services=v4       v4_port=4044
+# 10.0.0.2 node_label=srv2-fremisn services=fremisn  fremisn_port=4005
+# 10.0.0.3 node_label=srv3-hub     services=none
+# 10.0.0.4 node_label=srv4-lenz    services=lenz     lenz_port=4003
+# 10.0.0.5 node_label=srv5-db      services=postgres postgres_port=5435
+
+# --- Contoh Skenario 1 Server All-in-One (IP sama di [monitoring_hub] & [monitoring_targets]) ---
+# [monitoring_hub]
 # 192.168.100.1
-
-# Server dengan custom port postgres (5435), v4 (4004), & custom port Grafana/Prometheus
-# 192.168.100.2 postgres_port=5435 v4_port=4004 grafana_port=13001 prometheus_port=19091
-
-# Mini PC / Intel NUC (tanpa fremisn, GPU exporter otomatis di-skip)
-# 192.168.100.3 fremisn_enabled=false
+# [monitoring_targets]
+# 192.168.100.1 node_label=node-01 services=postgres,v4,fremisn,lenz

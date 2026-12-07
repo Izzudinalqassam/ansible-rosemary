@@ -1,0 +1,66 @@
+# Dikelola oleh Ansible (ansible-monitoring) — jangan edit manual
+# Target di-load secara dinamis dari /etc/prometheus/targets/*.json (file_sd_configs)
+global:
+  scrape_interval: {{ prometheus_scrape_interval }}
+  evaluation_interval: {{ prometheus_scrape_interval }}
+
+scrape_configs:
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: "node-exporter"
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/node.json"]
+        refresh_interval: 30s
+
+  - job_name: "cadvisor"
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/cadvisor.json"]
+        refresh_interval: 30s
+
+  - job_name: "postgres-exporter"
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/postgres.json"]
+        refresh_interval: 30s
+
+  - job_name: "nvidia-gpu-exporter"
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/nvidia_gpu.json"]
+        refresh_interval: 30s
+
+  - job_name: "fremisn-metrics"
+    metrics_path: /metrics
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/fremisn_metrics.json"]
+        refresh_interval: 30s
+
+  - job_name: "visionaire-tcp-probes"
+    metrics_path: /probe
+    params:
+      module: [tcp_connect]
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/probes_tcp.json"]
+        refresh_interval: 30s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: monitoring-blackbox-exporter:9115
+
+  - job_name: "visionaire-http-probes"
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/probes_http.json"]
+        refresh_interval: 30s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: monitoring-blackbox-exporter:9115

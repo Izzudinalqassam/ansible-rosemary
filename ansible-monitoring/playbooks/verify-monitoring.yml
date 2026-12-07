@@ -1,16 +1,17 @@
 ---
 # =====================================================================
-# Tujuan: Verifikasi kesehatan Grafana, Prometheus, dan scrape targets (read-only ke target)
+# Tujuan: Verifikasi kesehatan Grafana, Prometheus, dan scrape targets di [monitoring_hub]
 # Jalankan: ansible-playbook playbooks/verify-monitoring.yml
 # Side Effects: Tulis laporan CSV ke reports/verify-monitoring-<timestamp>.csv
 # =====================================================================
 
-- name: "Verifikasi Stack Monitoring VisionAIre"
-  hosts: monitoring_servers
+- name: "Verifikasi Hub Monitoring VisionAIre"
+  hosts: monitoring_hub
   become: true
   gather_facts: false
   tags: [verify]
   vars:
+    preflight_mode: "hub"
     preflight_check_ports: false
   roles:
     - preflight

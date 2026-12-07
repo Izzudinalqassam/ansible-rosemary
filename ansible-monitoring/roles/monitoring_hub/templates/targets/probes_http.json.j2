@@ -1,0 +1,21 @@
+{% set out = [] %}
+{% for h in groups['monitoring_targets'] | default([]) %}
+  {% set hv = hostvars[h] %}
+  {% set ip = 'host.docker.internal' if (hv.target_scrape_ip == target_scrape_ip) else hv.target_scrape_ip %}
+  {% if (hv.host_has_v4 | default(false) | bool) and (hv.v4_probe_module | default('tcp_connect')) == 'http_2xx' %}
+    {% set _ = out.append({'targets': ['http://' ~ ip ~ ':' ~ hv.v4_port ~ (hv.v4_health_path | default('/'))], 'labels': {'node': hv.effective_node_label, 'service': hv.v4_container_name, 'target_port': (hv.v4_port | string)}}) %}
+  {% endif %}
+  {% if (hv.host_has_fremisn | default(false) | bool) and (hv.fremisn_probe_module | default('tcp_connect')) == 'http_2xx' %}
+    {% set _ = out.append({'targets': ['http://' ~ ip ~ ':' ~ hv.fremisn_port ~ (hv.fremisn_health_path | default('/'))], 'labels': {'node': hv.effective_node_label, 'service': hv.fremisn_container_name, 'target_port': (hv.fremisn_port | string)}}) %}
+  {% endif %}
+  {% if (hv.host_has_lenz | default(false) | bool) and (hv.lenz_probe_module | default('http_2xx')) == 'http_2xx' %}
+    {% set _ = out.append({'targets': ['http://' ~ ip ~ ':' ~ hv.lenz_port ~ (hv.lenz_health_path | default('/'))], 'labels': {'node': hv.effective_node_label, 'service': hv.lenz_container_name, 'target_port': (hv.lenz_port | string)}}) %}
+  {% endif %}
+  {% for sp in hv.extra_service_probes | default([]) %}
+    {% if (sp.module | default('tcp_connect')) == 'http_2xx' %}
+      {% set sp_ip = ip if (sp.host | default('host.docker.internal')) == 'host.docker.internal' else sp.host %}
+      {% set _ = out.append({'targets': ['http://' ~ sp_ip ~ ':' ~ sp.port ~ (sp.path | default('/'))], 'labels': {'node': hv.effective_node_label, 'service': sp.name, 'target_port': (sp.port | string)}}) %}
+    {% endif %}
+  {% endfor %}
+{% endfor %}
+{{ out | to_nice_json(indent=2) }}

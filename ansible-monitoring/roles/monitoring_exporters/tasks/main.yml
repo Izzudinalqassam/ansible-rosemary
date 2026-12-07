@@ -1,0 +1,49 @@
+---
+# =====================================================================
+# Tujuan: Deploy exporter ringan (cAdvisor, Node, Postgres, NVIDIA GPU) di [monitoring_targets]
+# Caller: playbooks/deploy-monitoring.yml, playbooks/deploy-exporters.yml
+# Dependensi: role preflight (monitoring_root, compose_cmd, compose_is_v1, host_has_postgres, enable_nvidia_exporter)
+# Main Functions: buat dir exporters -> render .env & docker-compose.yml -> compose up -d --remove-orphans
+# Side Effects: tulis file di {{ monitoring_root }}/exporters, pull/start container exporter
+# =====================================================================
+
+- name: Buat direktori exporters
+  ansible.builtin.file:
+    path: "{{ monitoring_root }}/exporters"
+    state: directory
+    mode: "0755"
+
+- name: Render .env postgres exporter
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ monitoring_root }}/exporters/.env"
+    mode: "0600"
+  no_log: true
+  register: exp_env_cfg
+  when: host_has_postgres | default(false) | bool
+
+- name: Render docker-compose.yml exporters
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ monitoring_root }}/exporters/docker-compose.yml"
+    mode: "0644"
+    backup: yes
+  register: exp_compose_cfg
+
+# docker-compose v1.29.2 + Docker 28.x bisa kena KeyError: 'ContainerConfig' saat recreate.
+- name: Recreate aman untuk docker-compose v1 jika compose berubah
+  ansible.builtin.command: "{{ compose_cmd }} down"
+  args:
+    chdir: "{{ monitoring_root }}/exporters"
+  when:
+    - not ansible_check_mode
+    - compose_is_v1 | bool
+    - exp_compose_cfg is changed or (exp_env_cfg is defined and exp_env_cfg is changed)
+
+- name: Jalankan exporters ({{ compose_cmd }} up -d --remove-orphans)
+  ansible.builtin.command: "{{ compose_cmd }} up -d --remove-orphans"
+  args:
+    chdir: "{{ monitoring_root }}/exporters"
+  register: exp_compose_up
+  changed_when: "'Started' in exp_compose_up.stdout or 'Created' in exp_compose_up.stdout or 'Recreated' in exp_compose_up.stdout or 'Started' in exp_compose_up.stderr or 'Created' in exp_compose_up.stderr or 'Recreated' in exp_compose_up.stderr"
+  when: not ansible_check_mode

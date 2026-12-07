@@ -1,0 +1,31 @@
+---
+# =====================================================================
+# Tujuan: Render seluruh file target dinamis Prometheus (targets/*.json) di [monitoring_hub]
+# Caller: roles/monitoring_hub/tasks/main.yml & playbooks/sync-targets.yml
+# Dependensi: role preflight di [monitoring_targets] dan [monitoring_hub]
+# Side Effects: tulis {{ monitoring_root }}/hub/targets/*.json (Prometheus auto-refresh 30s)
+# =====================================================================
+
+- name: Pastikan folder targets di Hub ada
+  ansible.builtin.file:
+    path: "{{ monitoring_root }}/hub/targets"
+    state: directory
+    mode: "0755"
+
+- name: Render daftar target Prometheus dinamis (file_sd_configs)
+  ansible.builtin.template:
+    src: "targets/{{ item }}.json.j2"
+    dest: "{{ monitoring_root }}/hub/targets/{{ item }}.json"
+    mode: "0644"
+  loop:
+    - node
+    - cadvisor
+    - postgres
+    - nvidia_gpu
+    - fremisn_metrics
+    - probes_tcp
+    - probes_http
+
+- name: Info jumlah target terdaftar
+  ansible.builtin.debug:
+    msg: "Target monitoring sinkron: {{ (groups['monitoring_targets'] | default([])) | length }} server terdaftar di {{ monitoring_root }}/hub/targets/ (Prometheus refresh otomatis dlm 30s)."
