@@ -156,6 +156,7 @@ File: `inventory/group_vars/all.yml`
 | `nvidia_driver_flavor` | Varian kernel module (`auto` / `open` / `proprietary`) | `"auto"` |
 | `nvidia_hold_packages` | Auto `apt-mark hold` + blacklist `unattended-upgrades` paket NVIDIA | `true` |
 | `verify_enforce_nvidia_hold` | Otomatis terapkan hold NVIDIA saat `verify-dependencies.yml` jika `nvidia-smi` OK | `true` |
+| `verify_reboot_on_nvml_mismatch` | Otomatis reboot saat `verify-dependencies.yml` jika `nvidia-smi` error `NVML: Driver/library version mismatch` | `true` |
 | `expect_gpu` | Mode validasi GPU (`"auto"` / `true` wajib GPU / `false` paksa CPU-only) | `"auto"` |
 | `reboot_on_pending_reboot` | Reboot jika `/var/run/reboot-required` bukan dari NVIDIA | `false` |
 | `docker_relocate_existing` | Pindah data-root meski sudah ada image/container | `false` |
@@ -358,7 +359,7 @@ sudo apt-mark unhold $(apt-mark showhold | grep -E 'nvidia|libnvidia')
 
 ### 3. `verify-dependencies.yml`
 
-**Tujuan:** Verifikasi semua dependency sudah terinstall dengan benar, otomatis mengunci (hold) auto-update driver & toolkit NVIDIA pada server GPU yang drivernya aktif (`nvidia-smi` OK), dan menghasilkan ringkasan fleet CSV.
+**Tujuan:** Verifikasi semua dependency sudah terinstall dengan benar, otomatis reboot jika terdeteksi `NVML: Driver/library version mismatch` lalu cek ulang, otomatis mengunci (hold) auto-update driver & toolkit NVIDIA pada server GPU yang drivernya aktif (`nvidia-smi` OK), dan menghasilkan ringkasan fleet CSV.
 
 **Kapan digunakan:**
 - Setelah menjalankan `install-dependencies.yml`
@@ -390,8 +391,8 @@ ansible-playbook playbooks/verify-dependencies.yml
 # Server tertentu
 ansible-playbook playbooks/verify-dependencies.yml --limit 192.168.100.1
 
-# Mode read-only murni (tanpa auto-hold paket NVIDIA)
-ansible-playbook playbooks/verify-dependencies.yml -e "verify_enforce_nvidia_hold=false"
+# Mode read-only murni (tanpa auto-reboot maupun auto-hold paket NVIDIA)
+ansible-playbook playbooks/verify-dependencies.yml -e "verify_enforce_nvidia_hold=false verify_reboot_on_nvml_mismatch=false"
 ```
 
 **Output yang diharapkan:**

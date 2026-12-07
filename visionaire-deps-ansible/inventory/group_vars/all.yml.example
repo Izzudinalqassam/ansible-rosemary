@@ -53,6 +53,10 @@ nvidia_hold_packages: true
 # otomatis terapkan hold (apt-mark hold + blacklist unattended-upgrades).
 # Set false (atau -e "verify_enforce_nvidia_hold=false") jika ingin verify murni read-only.
 verify_enforce_nvidia_hold: true
+# Jika nvidia-smi gagal karena "NVML: Driver/library version mismatch" saat verify-dependencies.yml,
+# otomatis reboot server, cek ulang nvidia-smi, lalu langsung hold paket NVIDIA.
+# Set false (atau -e "verify_reboot_on_nvml_mismatch=false") jika tidak ingin auto-reboot saat verify.
+verify_reboot_on_nvml_mismatch: true
 # Mode validasi GPU:
 #   "auto" -> deteksi via sysfs; Mini PC / Intel NUC otomatis dianggap CPU-only & skip NVIDIA
 #   true   -> wajib ada GPU (verify GAGAL jika GPU tidak terdeteksi — mis. masalah PCIe/BIOS)

@@ -35,3 +35,32 @@ ansible-playbook playbooks/verify-dependencies.yml -e "verify_enforce_nvidia_hol
 
 ## Catatan / TODO
 - [[2026-12-06_fix-install-verify-fleet]]
+
+---
+
+# Tambahan: Auto-Reboot saat `NVML: Driver/library version mismatch` di `verify-dependencies.yml`
+
+## Tujuan
+Menangani server GPU yang gagal `nvidia-smi` akibat `NVML: Driver/library version mismatch` (umum terjadi setelah auto-update driver sebelum reboot) dengan otomatis reboot, verifikasi ulang `nvidia-smi`, lalu langsung mengunci paket via `nvidia_hold`.
+
+## Perubahan
+- `inventory/group_vars/all.yml` & `all.yml.example`: tambah `verify_reboot_on_nvml_mismatch: true`.
+- `roles/verify_deps/tasks/main.yml`:
+  - Pindahkan cek awal `nvidia-smi` (`verify_nvidia_smi_initial`) ke bagian paling atas sebelum cek Docker/Runtime.
+  - Deteksi `Driver/library version mismatch` (`nvidia_nvml_mismatch`) -> `ansible.builtin.reboot` -> cek ulang `verify_nvidia_smi_after_reboot` -> set `verify_nvidia_smi` final.
+  - Jika pasca-reboot `nvidia-smi` OK, langsung masuk `nvidia_hold` lalu `verify_nvidia_hold` menjadi `held` (`OK`).
+  - Perjelas pesan debug `NVIDIA Driver` (menandai pemulihan auto-reboot atau menampilkan potongan error 1 baris saat gagal).
+- `playbooks/verify-dependencies.yml` & `README.md`: dokumentasi auto-reboot NVML mismatch & mode read-only.
+
+## Command penting
+```bash
+ansible-playbook playbooks/verify-dependencies.yml --limit 192.168.103.88
+# Mode tanpa reboot & tanpa hold:
+ansible-playbook playbooks/verify-dependencies.yml -e "verify_enforce_nvidia_hold=false verify_reboot_on_nvml_mismatch=false"
+```
+
+## Verifikasi
+- `--syntax-check` lulus untuk `install-dependencies.yml`, `verify-dependencies.yml`, `full-deploy.yml`, dan `site.yml`.
+- `--list-tasks` pada `verify-dependencies.yml` dan `site.yml --tags verify` memastikan urutan: `gpu_facts` -> `nvidia-smi` -> deteksi NVML mismatch -> reboot -> re-check -> Docker/Runtime -> `nvidia_hold` -> `verify_nvidia_hold` -> CSV.
+- Uji Jinja2 untuk skenario `cpu_only`, `gpu_ok`, `gpu_mismatch_reboot_ok`, dan `gpu_other_err` sesuai harapan.
+- `git diff --check` bersih.

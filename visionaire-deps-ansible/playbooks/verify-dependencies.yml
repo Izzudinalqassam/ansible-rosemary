@@ -4,13 +4,15 @@
 # Prasyarat: Sudah menjalankan install-dependencies.yml
 # Jalankan: ansible-playbook playbooks/verify-dependencies.yml
 # Side Effects: Control node tulis reports/verify-<timestamp>.csv.
+#               Server GPU dengan "NVML: Driver/library version mismatch" & verify_reboot_on_nvml_mismatch=true:
+#               REBOOT server lalu cek ulang nvidia-smi (nonaktifkan: -e "verify_reboot_on_nvml_mismatch=false").
 #               Server GPU dengan nvidia-smi OK & verify_enforce_nvidia_hold=true:
 #               apt-mark hold paket NVIDIA & tulis /etc/apt/apt.conf.d/99nvidia-hold-unattended.
-#               (Mode read-only: -e "verify_enforce_nvidia_hold=false")
+#               (Mode read-only: -e "verify_enforce_nvidia_hold=false -e verify_reboot_on_nvml_mismatch=false")
 #
 # Yang dicek:
+#   - NVIDIA Driver (auto-reboot bila NVML mismatch) + NVIDIA Runtime (jika server ada GPU, deteksi via sysfs)
 #   - Python3, Docker, Docker service, data-root, docker-compose (versi)
-#   - NVIDIA Driver + NVIDIA Runtime (jika server ada GPU, deteksi via sysfs)
 #   - Auto-hold driver & toolkit NVIDIA (lalu verifikasi status hold)
 # Output: ringkasan fleet (OK / FAILED / UNREACHABLE) + CSV di folder reports/
 # =====================================================================

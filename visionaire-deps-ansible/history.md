@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-07 12:52 — Auto-reboot saat NVML Driver/library version mismatch di verify-dependencies.yml
+- **Status:** done
+- **Diubah:** `inventory/group_vars/all.yml`, `inventory/group_vars/all.yml.example`, `roles/verify_deps/tasks/main.yml`, `playbooks/verify-dependencies.yml`, `README.md` — tambah `verify_reboot_on_nvml_mismatch: true`; saat `nvidia-smi` gagal dengan `Driver/library version mismatch`, `verify_deps` otomatis reboot server, cek ulang `nvidia-smi`, lanjut verifikasi Docker/Runtime, dan langsung auto-hold driver & toolkit NVIDIA.
+- **Blocker:** none
+- **Last State / Next Step:** Semua playbook lulus `--syntax-check`, `--list-tasks` sesuai urutan, dan ekspresi Jinja2 terverifikasi. Siap dijalankan ulang ke `192.168.103.88` (`ansible-playbook playbooks/verify-dependencies.yml --limit 192.168.103.88`).
+
 ## 2026-12-07 12:42 — Auto-HOLD driver NVIDIA setelah verifikasi di verify-dependencies.yml
 - **Status:** done
 - **Diubah:** `roles/nvidia_hold/` (baru), `roles/verify_deps/tasks/main.yml`, `roles/nvidia_driver/tasks/main.yml`, `roles/nvidia_docker/tasks/main.yml`, `playbooks/verify-dependencies.yml`, `inventory/group_vars/all.yml`, `inventory/group_vars/all.yml.example`, `README.md` — ekstrak logic hold (`apt-mark hold` + `/etc/apt/apt.conf.d/99nvidia-hold-unattended`) ke role reusable `nvidia_hold`, lalu panggil dari `verify_deps` ketika server GPU lolos `nvidia-smi` (`verify_enforce_nvidia_hold: true`).

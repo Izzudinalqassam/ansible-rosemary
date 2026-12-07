@@ -3,14 +3,72 @@
 # Tujuan: Verifikasi semua dependencies + laporan ringkas seluruh fleet
 # Caller: playbooks/verify-dependencies.yml (dan full-deploy.yml / site.yml)
 # Dependensi: role gpu_facts (meta), role nvidia_hold, roles nvidia_driver, docker, nvidia_docker, docker_compose
-# Main Functions: cek python3, docker, service, docker-compose, data-root, nvidia-smi,
-#                 runtime nvidia -> auto-hold NVIDIA (jika driver aktif) -> cek hold -> CSV report -> fail per host bermasalah
+# Main Functions: cek nvidia-smi (auto-reboot jika NVML Driver/library version mismatch) ->
+#                 cek python3, docker, service, docker-compose, data-root, runtime nvidia ->
+#                 auto-hold NVIDIA (jika driver aktif) -> cek hold -> CSV report -> fail per host bermasalah
 # Side Effects: tulis {{ verify_report_dir }}/verify-<timestamp>.csv di control node;
+#               pada server GPU dengan NVML mismatch & verify_reboot_on_nvml_mismatch=true: REBOOT server;
 #               pada server GPU dengan nvidia-smi OK & verify_enforce_nvidia_hold=true:
 #               apt-mark hold paket NVIDIA & tulis /etc/apt/apt.conf.d/99nvidia-hold-unattended
 # =====================================================================
 
-# --- Jalankan semua pengecekan (tidak langsung fail, dikumpulkan dulu) ---
+# --- Cek & auto-pulihkan NVML mismatch lebih dulu (agar cek Docker/Runtime fresh pasca-reboot) ---
+
+- name: "Verifikasi: NVIDIA Driver (nvidia-smi)"
+  ansible.builtin.command: nvidia-smi --query-gpu=driver_version --format=csv,noheader
+  register: verify_nvidia_smi_initial
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: has_nvidia_gpu | bool
+
+- name: Deteksi NVML Driver/library version mismatch
+  ansible.builtin.set_fact:
+    nvidia_nvml_mismatch: >-
+      {{
+        (has_nvidia_gpu | bool)
+        and (verify_nvidia_smi_initial.rc | default(0)) != 0
+        and (((verify_nvidia_smi_initial.stdout | default('')) ~ ' ' ~ (verify_nvidia_smi_initial.stderr | default('')))
+             is search('Driver/library version mismatch', ignorecase=True))
+      }}
+
+- name: Info auto-reboot karena NVML Driver/library version mismatch
+  ansible.builtin.debug:
+    msg: "⚠️  Terdeteksi NVML: Driver/library version mismatch di {{ inventory_hostname }} — server akan di-reboot otomatis lalu diverifikasi ulang dan di-hold."
+  when:
+    - nvidia_nvml_mismatch | bool
+    - verify_reboot_on_nvml_mismatch | default(true) | bool
+
+- name: "Auto-Fix: Reboot server karena NVML Driver/library version mismatch"
+  ansible.builtin.reboot:
+    msg: "Reboot otomatis oleh Ansible (verify-dependencies) - pulihkan NVML Driver/library version mismatch"
+    reboot_timeout: "{{ reboot_wait_timeout | default(600) }}"
+    connect_timeout: 20
+    pre_reboot_delay: 5
+    post_reboot_delay: 15
+    test_command: whoami
+  register: verify_nvml_reboot
+  when:
+    - nvidia_nvml_mismatch | bool
+    - verify_reboot_on_nvml_mismatch | default(true) | bool
+
+- name: "Verifikasi ulang: NVIDIA Driver (nvidia-smi) setelah reboot"
+  ansible.builtin.command: nvidia-smi --query-gpu=driver_version --format=csv,noheader
+  register: verify_nvidia_smi_after_reboot
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - verify_nvml_reboot is defined
+    - verify_nvml_reboot is changed
+    - not ansible_check_mode
+
+- name: Set hasil final verifikasi NVIDIA Driver
+  ansible.builtin.set_fact:
+    verify_nvidia_smi: "{{ verify_nvidia_smi_after_reboot if (verify_nvidia_smi_after_reboot is defined and verify_nvidia_smi_after_reboot.rc is defined) else verify_nvidia_smi_initial }}"
+    nvidia_auto_rebooted: "{{ (verify_nvml_reboot is defined and verify_nvml_reboot is changed and not ansible_check_mode) | bool }}"
+
+# --- Jalankan semua pengecekan lainnya (tidak langsung fail, dikumpulkan dulu) ---
 
 - name: "Verifikasi: Python3"
   ansible.builtin.command: python3 --version
@@ -50,14 +108,6 @@
 - name: "Verifikasi: docker-compose versi sesuai"
   ansible.builtin.set_fact:
     compose_version_ok: "{{ docker_compose_version in (verify_compose.stdout | default('')) }}"
-
-- name: "Verifikasi: NVIDIA Driver (nvidia-smi)"
-  ansible.builtin.command: nvidia-smi --query-gpu=driver_version --format=csv,noheader
-  register: verify_nvidia_smi
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  when: has_nvidia_gpu | bool
 
 - name: "Verifikasi: NVIDIA Runtime terdaftar di Docker"
   ansible.builtin.command: docker info --format '{% raw %}{{json .Runtimes}}{% endraw %}'
@@ -146,7 +196,7 @@
       - "Docker Root    : {{ verify_docker_root.stdout | default('-') | trim if verify_docker_root.rc == 0 else '-' }}"
       - "docker-compose : {{ '✅ OK' if verify_compose.rc == 0 and (compose_version_ok | bool) else '❌ GAGAL' }}"
       - "GPU NVIDIA     : {{ nvidia_gpu_count ~ ' unit' if has_nvidia_gpu | bool else 'tidak ada' }}"
-      - "NVIDIA Driver  : {{ '⏭️  skip (no GPU)' if not has_nvidia_gpu | bool else ('✅ ' ~ verify_driver_version if (verify_nvidia_smi.rc | default(1)) == 0 else '❌ GAGAL') }}"
+      - "NVIDIA Driver  : {{ '⏭️  skip (no GPU)' if not has_nvidia_gpu | bool else (('✅ ' ~ verify_driver_version ~ (' (pulih setelah auto-reboot NVML mismatch)' if nvidia_auto_rebooted | default(false) | bool else '')) if (verify_nvidia_smi.rc | default(1)) == 0 else ('❌ GAGAL (' ~ (((verify_nvidia_smi.stdout | default('')) ~ ' ' ~ (verify_nvidia_smi.stderr | default(''))) | trim | replace('\n', ' ') | truncate(120)) ~ ')')) }}"
       - "NVIDIA Hold    : {{ '⏭️  skip (CPU-only)' if verify_driver_hold == 'skip' else ('⏭️  skip (hold nonaktif)' if verify_driver_hold == 'disabled' else ('✅ held' if verify_driver_hold == 'held' else '❌ BELUM HOLD')) }}"
       - "NVIDIA Runtime : {{ '⏭️  skip (no GPU)' if not has_nvidia_gpu | bool else ('✅ OK' if 'nvidia' in (verify_nvidia_runtime.stdout | default('')) else '❌ GAGAL') }}"
       - "===================================================="
