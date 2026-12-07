@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-07 15:00 — Tambah auto-generated Mermaid & HTML topology report di verify_monitoring
+- **Status:** done
+- **Diubah:** `roles/verify_monitoring/templates/{report-monitoring.md.j2,report-monitoring.html.j2}` (baru), `roles/verify_monitoring/tasks/main.yml`, `SYSTEM_MAP.md`, `README.md` — setiap selesai `deploy-monitoring.yml` atau `verify-monitoring.yml`, otomatis tulis diagram topologi Mermaid (`reports/report-monitoring-<ts>.md`) dan laporan visual HTML offline (`reports/report-monitoring-<ts>.html`) selain CSV.
+- **Blocker:** none
+- **Last State / Next Step:** Semua 5 playbook lulus `--syntax-check`, simulasi render template Mermaid & HTML untuk 5 server (termasuk jalur target `DOWN` & standalone fallback) dan 10 server campuran tervalidasi bersih. Siap dipakai ke server target.
+
 ## 2026-12-07 14:38 — Upgrade ke arsitektur Hub-and-Spoke dinamis ([monitoring_hub] + [monitoring_targets])
 - **Status:** done
 - **Diubah:** `inventory/{hosts.ini,group_vars/all.yml}.example`, `roles/preflight/`, `roles/monitoring_exporters/` (baru), `roles/monitoring_hub/` (baru, menggantikan `monitoring_stack`), `roles/verify_monitoring/`, `playbooks/{deploy-monitoring,deploy-exporters,sync-targets,verify-monitoring,remove-monitoring}.yml`, `SYSTEM_MAP.md`, `README.md` — pisahkan Hub (Grafana + Prometheus + Blackbox) dan Exporters per server target, gunakan `file_sd_configs` (`targets/*.json`) + `services` & custom port per-host + filter `$node` di Grafana untuk skala 1, 5, hingga 20+ server.

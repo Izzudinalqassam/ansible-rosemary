@@ -9,7 +9,7 @@ Project Ansible untuk deploy, sinkronisasi dinamis, verifikasi, dan teardown sta
   2. `[monitoring_hub]` → `preflight` (`hub`) → `monitoring_hub` → `verify_monitoring`
 - `playbooks/deploy-exporters.yml`: deploy/update exporter saja di `[monitoring_targets]`.
 - `playbooks/sync-targets.yml`: kumpulkan fakta `[monitoring_targets]` → render ulang `targets/*.json` di `[monitoring_hub]` (Prometheus auto-refresh 30s, tanpa restart).
-- `playbooks/verify-monitoring.yml`: verifikasi Grafana `/api/health`, Prometheus `/-/healthy`, & `/api/v1/targets` → tulis CSV fleet report.
+- `playbooks/verify-monitoring.yml`: verifikasi Grafana `/api/health`, Prometheus `/-/healthy`, & `/api/v1/targets` → tulis CSV, diagram Markdown+Mermaid, dan report HTML.
 - `playbooks/remove-monitoring.yml`: stop/hapus stack Hub & Exporters (`remove_monitoring_data=true` untuk hapus data permanen).
 
 ## Alur Dinamis (`file_sd_configs`)
@@ -24,4 +24,4 @@ Project Ansible untuk deploy, sinkronisasi dinamis, verifikasi, dan teardown sta
 - `roles/preflight/`: validasi Docker/Compose, GPU sysfs, parsing `services`, cek port per mode.
 - `roles/monitoring_exporters/`: stack exporter ringan untuk `[monitoring_targets]`.
 - `roles/monitoring_hub/`: Hub (Grafana + Prometheus + Blackbox) + 7 template `targets/*.json.j2` + dashboard multi-node.
-- `roles/verify_monitoring/`: health check & ringkasan CSV di `reports/`.
+- `roles/verify_monitoring/`: health check & 3 report otomatis di `reports/` (`verify-monitoring-*.csv`, `report-monitoring-*.md`, `report-monitoring-*.html`).

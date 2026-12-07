@@ -5,7 +5,8 @@
 # Dependensi: role preflight (monitoring_root)
 # Main Functions: cek Grafana /api/health -> cek Prometheus /-/healthy ->
 #                 cek /api/v1/targets -> tulis CSV report -> fail jika Grafana/Prometheus down
-# Side Effects: tulis {{ verify_report_dir }}/verify-monitoring-<timestamp>.csv di control node
+# Side Effects: tulis 3 report di {{ verify_report_dir }} (control node):
+#               verify-monitoring-<ts>.csv, report-monitoring-<ts>.md (Mermaid), report-monitoring-<ts>.html
 # =====================================================================
 
 - name: "Verifikasi: Grafana (/api/health)"
@@ -114,6 +115,8 @@
         mon_fleet_failed: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('mon_failures', 'defined') | rejectattr('mon_failures', 'equalto', []) | map(attribute='inventory_hostname') | list }}"
         mon_fleet_unreachable: "{{ ansible_play_hosts_all | map('extract', hostvars) | rejectattr('mon_failures', 'defined') | map(attribute='inventory_hostname') | list }}"
         mon_report_file: "{{ verify_report_dir }}/verify-monitoring-{{ report_ts }}.csv"
+        mon_md_report_file: "{{ verify_report_dir }}/report-monitoring-{{ report_ts }}.md"
+        mon_html_report_file: "{{ verify_report_dir }}/report-monitoring-{{ report_ts }}.html"
 
     - name: Tulis laporan CSV monitoring
       ansible.builtin.copy:
@@ -131,6 +134,20 @@
           {% endfor %}
       check_mode: false
 
+    - name: Tulis laporan diagram Markdown + Mermaid
+      ansible.builtin.template:
+        src: report-monitoring.md.j2
+        dest: "{{ mon_md_report_file }}"
+        mode: "0644"
+      check_mode: false
+
+    - name: Tulis laporan diagram visual HTML
+      ansible.builtin.template:
+        src: report-monitoring.html.j2
+        dest: "{{ mon_html_report_file }}"
+        mode: "0644"
+      check_mode: false
+
     - name: Ringkasan fleet monitoring
       ansible.builtin.debug:
         msg:
@@ -140,6 +157,8 @@
           - "❌ FAILED      : {{ mon_fleet_failed | length }} {{ mon_fleet_failed if mon_fleet_failed else '' }}"
           - "⚠️  UNREACHABLE : {{ mon_fleet_unreachable | length }} {{ mon_fleet_unreachable if mon_fleet_unreachable else '' }}"
           - "Laporan CSV    : {{ mon_report_file }}"
+          - "Diagram MD     : {{ mon_md_report_file }}"
+          - "Diagram HTML   : {{ mon_html_report_file }}"
           - "=============================================================="
 
 - name: "STOP — verifikasi monitoring gagal"

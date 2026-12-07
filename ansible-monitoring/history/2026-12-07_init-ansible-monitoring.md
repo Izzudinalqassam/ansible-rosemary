@@ -61,3 +61,27 @@ ansible-playbook playbooks/sync-targets.yml
 - `--syntax-check` dan `--list-tasks` lulus untuk 5 playbook (`deploy-monitoring.yml`, `deploy-exporters.yml`, `sync-targets.yml`, `verify-monitoring.yml`, `remove-monitoring.yml`).
 - Simulasi Jinja2 untuk skenario 5 server terpisah (srv1 `v4:4044`, srv2 `fremisn:4005`, srv3 `hub`, srv4 `lenz:4003`, srv5 `postgres:5435`) dan 10 server campuran seluruhnya menghasilkan YAML & JSON valid dengan target dan port yang tepat.
 - `git check-ignore` & `git diff --check` bersih.
+
+---
+
+# Tambahan: Auto-Generated Mermaid & HTML Topology Report
+
+## Tujuan
+Menghasilkan laporan diagram topologi otomatis (`Markdown + Mermaid` dan `HTML` interaktif offline) setiap selesai menjalankan `deploy-monitoring.yml` atau `verify-monitoring.yml`.
+
+## Perubahan
+- `roles/verify_monitoring/templates/report-monitoring.md.j2`: generate diagram Mermaid `flowchart LR` (Hub -> Targets -> Services + warna status `UP`/`DOWN`) dan tabel Hub, Targets, serta Target `DOWN`.
+- `roles/verify_monitoring/templates/report-monitoring.html.j2`: generate laporan visual HTML offline self-contained dengan filter (`All / UP / DOWN / GPU`), search IP/port/node, kartu topology Hub & Targets, tombol Grafana/Prometheus, dan tabel scrape targets.
+- `roles/verify_monitoring/tasks/main.yml`: render kedua template bersamaan dengan CSV ke `reports/`, serta tampilkan path ketiganya di `Ringkasan fleet monitoring`.
+- `SYSTEM_MAP.md` & `README.md`: dokumentasikan ketiga format report di `reports/`.
+
+## Command penting
+```bash
+ansible-playbook playbooks/deploy-monitoring.yml
+ansible-playbook playbooks/verify-monitoring.yml
+```
+
+## Verifikasi
+- `--syntax-check` lulus untuk seluruh 5 playbook.
+- Simulasi render `report-monitoring.md.j2` dan `report-monitoring.html.j2` pada 5 server terpisah (termasuk target `DOWN` & standalone `verify-monitoring.yml` fallback) dan 10 server campuran tervalidasi bersih.
+- `git diff --check` bersih.

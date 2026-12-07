@@ -1,0 +1,307 @@
+{# =====================================================================
+   Tujuan: Laporan Topology Monitoring Visual Interaktif (Self-Contained HTML, Offline)
+   Caller: roles/verify_monitoring/tasks/main.yml
+   ===================================================================== #}
+{% set targets_list = groups['monitoring_targets'] | default([]) %}
+{% set first_hub = ansible_play_hosts_all | first | default('localhost') %}
+{% set hub0 = hostvars[first_hub] | default({}) %}
+{% set all_prom_targets = hub0.mon_active_targets | default([]) %}
+{% set total_up = hub0.mon_targets_up | default(0) | int %}
+{% set total_down = hub0.mon_targets_down | default(0) | int %}
+{% set gpu_nodes_live = all_prom_targets | selectattr('labels.job', 'defined') | selectattr('labels.job', 'equalto', 'nvidia-gpu-exporter') | map(attribute='labels.node') | list %}
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisionAIre Monitoring Topology — {{ report_ts }}</title>
+<style>
+  :root {
+    --bg: #f6f5f0;
+    --surface: #ffffff;
+    --surface-2: #efede6;
+    --border: #d6d3cd;
+    --ink: #1c1917;
+    --muted: #57534e;
+    --ok: #15803d;
+    --ok-bg: #dcfce7;
+    --down: #b91c1c;
+    --down-bg: #fee2e2;
+    --hub: #b45309;
+    --hub-bg: #fef3c7;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    line-height: 1.45;
+  }
+  .wrap { max-width: 1380px; margin: 0 auto; padding: 24px 20px 48px; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
+    gap: 16px; border-bottom: 2px solid var(--ink); padding-bottom: 14px; margin-bottom: 20px;
+  }
+  h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+  .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; font-family: var(--mono); }
+  .kpis {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px; margin-bottom: 22px;
+  }
+  .kpi {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .kpi .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .kpi .val { font-size: 24px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
+  .kpi.ok .val { color: var(--ok); }
+  .kpi.down .val { color: var(--down); }
+  .kpi.hub .val { color: var(--hub); }
+
+  .topology {
+    display: grid; grid-template-columns: 320px 1fr; gap: 20px; align-items: start;
+    margin-bottom: 28px;
+  }
+  @media (max-width: 920px) { .topology { grid-template-columns: 1fr; } }
+
+  .panel-title {
+    font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em;
+    color: var(--muted); margin: 0 0 10px;
+  }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    padding: 14px;
+  }
+  .hub-card { border-left: 4px solid var(--hub); margin-bottom: 12px; }
+  .hub-head, .node-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px;
+  }
+  .node-name { font-weight: 700; font-size: 15px; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; font-family: var(--mono);
+  }
+  .b-ok { background: var(--ok-bg); color: var(--ok); }
+  .b-down { background: var(--down-bg); color: var(--down); }
+  .b-hub { background: var(--hub-bg); color: var(--hub); }
+  .b-gpu { background: #e0f2fe; color: #0369a1; }
+  .b-cpu { background: var(--surface-2); color: var(--muted); }
+
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .btn {
+    display: inline-block; text-decoration: none; font-size: 12px; font-weight: 600;
+    padding: 6px 10px; border-radius: 6px; border: 1px solid var(--ink);
+    color: var(--ink); background: var(--surface);
+  }
+  .btn.primary { background: var(--ink); color: #fff; }
+  .btn:hover { opacity: 0.85; }
+
+  .toolbar {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 12px;
+  }
+  .filters { display: flex; flex-wrap: wrap; gap: 6px; }
+  .fbtn {
+    cursor: pointer; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 10px; font-size: 12px; font-weight: 600; color: var(--ink);
+  }
+  .fbtn.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  input[type="search"] {
+    padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px;
+    font-size: 13px; min-width: 220px; background: var(--surface);
+  }
+
+  .target-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(265px, 1fr)); gap: 12px;
+  }
+  .target-card { border-top: 3px solid var(--ok); }
+  .target-card.is-down { border-top-color: var(--down); }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .chip {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px;
+    padding: 2px 6px; font-family: var(--mono); font-size: 11px;
+  }
+  .section-lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; margin-top: 10px; }
+
+  table {
+    width: 100%; border-collapse: collapse; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-size: 13px;
+  }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); }
+  th { background: var(--surface-2); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  tr:last-child td { border-bottom: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>VisionAIre Monitoring Topology Report</h1>
+      <div class="subtitle">Hub-and-Spoke Docker Compose Stack &bull; Generated {{ report_ts }}</div>
+    </div>
+    <div class="mono">CSV / Mermaid / HTML Report</div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi hub"><div class="label">Monitoring Hub</div><div class="val">{{ mon_fleet_ok | length }}/{{ ansible_play_hosts_all | length }}</div></div>
+    <div class="kpi"><div class="label">Target Nodes</div><div class="val">{{ targets_list | length }}</div></div>
+    <div class="kpi ok"><div class="label">Targets UP</div><div class="val">{{ total_up }}</div></div>
+    <div class="kpi {{ 'down' if total_down > 0 else 'ok' }}"><div class="label">Targets DOWN</div><div class="val">{{ total_down }}</div></div>
+  </section>
+
+  <section class="topology">
+    <div>
+      <h2 class="panel-title">Hub (Grafana + Prometheus + Blackbox)</h2>
+      {% for h in ansible_play_hosts_all %}
+      {% set hv = hostvars[h] | default({}) %}
+      {% set h_ip = hv.mon_public_host | default(hv.ansible_host | default(h)) %}
+      {% set h_ok = (hv.mon_failures is defined) and (hv.mon_failures | length == 0) %}
+      <div class="card hub-card">
+        <div class="hub-head">
+          <span class="node-name">{{ h }}</span>
+          <span class="badge {{ 'b-ok' if h_ok else 'b-down' }}">{{ 'OK' if h_ok else ('UNREACHABLE' if hv.mon_failures is not defined else 'FAILED') }}</span>
+        </div>
+        <div class="mono">IP: {{ h_ip }}</div>
+        <div class="chips">
+          <span class="chip">grafana:{{ hv.grafana_port | default(grafana_port) }}</span>
+          <span class="chip">prometheus:{{ hv.prometheus_port | default(prometheus_port) }}</span>
+          <span class="chip">blackbox:{{ hv.blackbox_exporter_port | default(blackbox_exporter_port) }}</span>
+        </div>
+        {% if hv.mon_public_host is defined %}
+        <div class="btn-row">
+          <a class="btn primary" href="http://{{ h_ip }}:{{ hv.grafana_port | default(grafana_port) }}" target="_blank" rel="noopener">Buka Grafana</a>
+          <a class="btn" href="http://{{ h_ip }}:{{ hv.prometheus_port | default(prometheus_port) }}" target="_blank" rel="noopener">Prometheus</a>
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <div>
+      <div class="toolbar">
+        <h2 class="panel-title" style="margin:0;">Target Nodes ({{ targets_list | length }}) &rarr; Scraped by Hub</h2>
+        <div class="filters">
+          <button class="fbtn active" data-filter="all">All</button>
+          <button class="fbtn" data-filter="up">UP</button>
+          <button class="fbtn" data-filter="down">DOWN</button>
+          <button class="fbtn" data-filter="gpu">GPU</button>
+          <input type="search" id="searchBox" placeholder="Cari node, IP, atau port...">
+        </div>
+      </div>
+
+      <div class="target-grid" id="targetGrid">
+        {% for t in targets_list %}
+        {% set hv = hostvars[t] | default({}) %}
+        {% set t_label = hv.effective_node_label | default(hv.node_label | default(t)) %}
+        {% set t_ip = hv.target_scrape_ip | default(hv.scrape_ip | default(hv.ansible_host | default(t))) %}
+        {% set t_svcs_raw = hv.services | default(services | default('postgres,v4,fremisn,lenz')) %}
+        {% set t_svcs = hv.parsed_services if (hv.parsed_services is defined) else ([] if ((t_svcs_raw | string | trim | lower) in ['', 'none']) else ((t_svcs_raw | string).split(',') | map('trim') | map('lower') | reject('equalto', '') | reject('equalto', 'none') | list)) %}
+        {% set t_has_pg = hv.host_has_postgres if (hv.host_has_postgres is defined) else (('postgres' in t_svcs) and (hv.postgres_enabled | default(postgres_enabled) | bool)) %}
+        {% set t_has_v4 = hv.host_has_v4 if (hv.host_has_v4 is defined) else (('v4' in t_svcs) and (hv.v4_enabled | default(v4_enabled) | bool)) %}
+        {% set t_has_fm = hv.host_has_fremisn if (hv.host_has_fremisn is defined) else (('fremisn' in t_svcs) and (hv.fremisn_enabled | default(fremisn_enabled) | bool)) %}
+        {% set t_has_lenz = hv.host_has_lenz if (hv.host_has_lenz is defined) else (('lenz' in t_svcs) and (hv.lenz_enabled | default(lenz_enabled) | bool)) %}
+        {% set t_gpu = hv.enable_nvidia_exporter if (hv.enable_nvidia_exporter is defined) else (t_label in gpu_nodes_live) %}
+        {% set node_targets = all_prom_targets | selectattr('labels.node', 'defined') | selectattr('labels.node', 'equalto', t_label) | list %}
+        {% set node_down = node_targets | rejectattr('health', 'equalto', 'up') | list | length %}
+        {% set status_key = 'down' if node_down > 0 else 'up' %}
+        <div class="card target-card {{ 'is-down' if node_down > 0 else '' }}" data-status="{{ status_key }}" data-gpu="{{ 'yes' if t_gpu else 'no' }}">
+          <div class="node-head">
+            <span class="node-name">{{ t_label }}</span>
+            <div>
+              <span class="badge {{ 'b-gpu' if t_gpu else 'b-cpu' }}">{{ 'GPU' if t_gpu else 'CPU' }}</span>
+              <span class="badge {{ 'b-down' if node_down > 0 else 'b-ok' }}">{{ 'DOWN ' ~ node_down if node_down > 0 else ('UP ' ~ (node_targets | length)) }}</span>
+            </div>
+          </div>
+          <div class="mono">{{ t_ip }}</div>
+
+          <div class="section-lbl">Services Monitored</div>
+          <div class="chips">
+            {% if t_has_pg %}<span class="chip">postgres:{{ hv.postgres_port | default(postgres_port) }}</span>{% endif %}
+            {% if t_has_v4 %}<span class="chip">v4:{{ hv.v4_port | default(v4_port) }}</span>{% endif %}
+            {% if t_has_fm %}<span class="chip">fremisn:{{ hv.fremisn_port | default(fremisn_port) }}</span>{% endif %}
+            {% if t_has_lenz %}<span class="chip">lenz:{{ hv.lenz_port | default(lenz_port) }}</span>{% endif %}
+            {% if not (t_has_pg or t_has_v4 or t_has_fm or t_has_lenz) %}<span class="chip">host-only</span>{% endif %}
+          </div>
+
+          <div class="section-lbl">Exporters</div>
+          <div class="chips">
+            <span class="chip">node:{{ hv.node_exporter_port | default(node_exporter_port) }}</span>
+            <span class="chip">cadvisor:{{ hv.cadvisor_port | default(cadvisor_port) }}</span>
+            {% if t_has_pg %}<span class="chip">pg-exp:{{ hv.postgres_exporter_port | default(postgres_exporter_port) }}</span>{% endif %}
+            {% if t_gpu %}<span class="chip">gpu-exp:{{ hv.nvidia_gpu_exporter_port | default(nvidia_gpu_exporter_port) }}</span>{% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="panel-title">Prometheus Active Scrape Targets ({{ all_prom_targets | length }})</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Node</th>
+          <th>Job</th>
+          <th>Instance</th>
+          <th>Health</th>
+          <th>Last Error</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for pt in all_prom_targets %}
+        <tr>
+          <td class="mono">{{ pt.labels.node | default('hub') }}</td>
+          <td class="mono">{{ pt.labels.job | default('-') }}</td>
+          <td class="mono">{{ pt.labels.instance | default('-') }}</td>
+          <td><span class="badge {{ 'b-ok' if pt.health == 'up' else 'b-down' }}">{{ pt.health | upper }}</span></td>
+          <td class="mono">{{ pt.lastError | default('-') }}</td>
+        </tr>
+        {% endfor %}
+        {% if all_prom_targets | length == 0 %}
+        <tr><td colspan="5" class="mono">Tidak ada data target Prometheus (cek koneksi Prometheus).</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<script>
+(function() {
+  var activeFilter = 'all';
+  var buttons = document.querySelectorAll('.fbtn');
+  var searchBox = document.getElementById('searchBox');
+  var cards = document.querySelectorAll('#targetGrid .target-card');
+
+  function apply() {
+    var q = (searchBox.value || '').toLowerCase().trim();
+    cards.forEach(function(c) {
+      var st = c.getAttribute('data-status');
+      var gpu = c.getAttribute('data-gpu');
+      var txt = c.textContent.toLowerCase();
+      var matchFilter = (activeFilter === 'all') ||
+                        (activeFilter === 'up' && st === 'up') ||
+                        (activeFilter === 'down' && st === 'down') ||
+                        (activeFilter === 'gpu' && gpu === 'yes');
+      var matchSearch = !q || txt.indexOf(q) !== -1;
+      c.style.display = (matchFilter && matchSearch) ? '' : 'none';
+    });
+  }
+
+  buttons.forEach(function(b) {
+    b.addEventListener('click', function() {
+      buttons.forEach(function(x) { x.classList.remove('active'); });
+      b.classList.add('active');
+      activeFilter = b.getAttribute('data-filter');
+      apply();
+    });
+  });
+  searchBox.addEventListener('input', apply);
+})();
+</script>
+</body>
+</html>

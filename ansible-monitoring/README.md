@@ -89,9 +89,17 @@ ansible-playbook playbooks/deploy-monitoring.yml -e "deploy_batch_size=10"
 ansible-playbook playbooks/deploy-exporters.yml --limit 10.0.1.11
 ansible-playbook playbooks/sync-targets.yml
 
-# 3. Verifikasi kesehatan Hub & semua scrape targets + tulis CSV
+# 3. Verifikasi kesehatan Hub & semua scrape targets + generate 3 report
 ansible-playbook playbooks/verify-monitoring.yml
 
 # 4. Hapus stack (data tetap aman kecuali -e remove_monitoring_data=true)
 ansible-playbook playbooks/remove-monitoring.yml
 ```
+
+---
+
+## Report Diagram Otomatis (`reports/`)
+Setiap selesai menjalankan `deploy-monitoring.yml` atau `verify-monitoring.yml`, otomatis dihasilkan **3 file report** di folder `reports/`:
+- **`verify-monitoring-<timestamp>.csv`** — ringkasan tabular per Hub (`status`, `grafana_url`, `prometheus_url`, `targets_up`, `targets_down`, `down_details`).
+- **`report-monitoring-<timestamp>.md`** — diagram topologi **Mermaid (`flowchart LR`)** + tabel Hub, Target, dan target `DOWN` (enak dibuka di VS Code/Antigravity, Obsidian, atau GitHub).
+- **`report-monitoring-<timestamp>.html`** — laporan visual interaktif offline (buka langsung di browser; dilengkapi filter `All / UP / DOWN / GPU`, search node/IP/port, dan tombol buka Grafana & Prometheus).

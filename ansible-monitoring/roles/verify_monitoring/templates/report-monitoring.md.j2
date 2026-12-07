@@ -1,0 +1,158 @@
+{# =====================================================================
+   Tujuan: Laporan Topology Monitoring Hub-and-Spoke (Markdown + Mermaid)
+   Caller: roles/verify_monitoring/tasks/main.yml
+   ===================================================================== #}
+{% set targets_list = groups['monitoring_targets'] | default([]) %}
+{% set first_hub = ansible_play_hosts_all | first | default('localhost') %}
+{% set hub0 = hostvars[first_hub] | default({}) %}
+{% set all_prom_targets = hub0.mon_active_targets | default([]) %}
+{% set total_up = hub0.mon_targets_up | default(0) | int %}
+{% set total_down = hub0.mon_targets_down | default(0) | int %}
+{% set gpu_nodes_live = all_prom_targets | selectattr('labels.job', 'defined') | selectattr('labels.job', 'equalto', 'nvidia-gpu-exporter') | map(attribute='labels.node') | list %}
+# Monitoring Topology Report
+
+- **Generated at:** `{{ report_ts }}`
+- **Hub Hosts:** {{ ansible_play_hosts_all | length }} (`✅ OK: {{ mon_fleet_ok | length }}`, `❌ FAILED: {{ mon_fleet_failed | length }}`, `⚠️ UNREACHABLE: {{ mon_fleet_unreachable | length }}`)
+- **Monitored Targets:** {{ targets_list | length }} server
+- **Prometheus Active Targets:** `UP={{ total_up }}` | `DOWN={{ total_down }}`
+
+---
+
+## Topology Diagram
+
+```mermaid
+flowchart LR
+  classDef hub fill:#fef3c7,stroke:#b45309,color:#78350f
+  classDef ok fill:#dcfce7,stroke:#15803d,color:#145309
+  classDef down fill:#fee2e2,stroke:#b91c1c,color:#7f1d1d
+  classDef svc fill:#f1f5f9,stroke:#475569,color:#0f172a
+
+{% for h in ansible_play_hosts_all %}
+  {% set hv = hostvars[h] | default({}) %}
+  {% set h_ip = hv.mon_public_host | default(hv.ansible_host | default(h)) %}
+  {% set h_gport = hv.grafana_port | default(grafana_port) %}
+  {% set h_pport = hv.prometheus_port | default(prometheus_port) %}
+  {% set h_bport = hv.blackbox_exporter_port | default(blackbox_exporter_port) %}
+  subgraph HUB_{{ loop.index }}["Monitoring Hub - {{ h_ip }}"]
+    H{{ loop.index }}_GRAF["Grafana :{{ h_gport }}"]
+    H{{ loop.index }}_PROM["Prometheus :{{ h_pport }}"]
+    H{{ loop.index }}_BBOX["Blackbox :{{ h_bport }}"]
+    H{{ loop.index }}_GRAF -->|"query"| H{{ loop.index }}_PROM
+    H{{ loop.index }}_PROM -->|"probe"| H{{ loop.index }}_BBOX
+  end
+  class H{{ loop.index }}_GRAF,H{{ loop.index }}_PROM,H{{ loop.index }}_BBOX hub
+{% endfor %}
+
+{% for t in targets_list %}
+  {% set hv = hostvars[t] | default({}) %}
+  {% set tid = 'T' ~ loop.index %}
+  {% set t_label = hv.effective_node_label | default(hv.node_label | default(t)) %}
+  {% set t_ip = hv.target_scrape_ip | default(hv.scrape_ip | default(hv.ansible_host | default(t))) %}
+  {% set t_svcs_raw = hv.services | default(services | default('postgres,v4,fremisn,lenz')) %}
+  {% set t_svcs = hv.parsed_services if (hv.parsed_services is defined) else ([] if ((t_svcs_raw | string | trim | lower) in ['', 'none']) else ((t_svcs_raw | string).split(',') | map('trim') | map('lower') | reject('equalto', '') | reject('equalto', 'none') | list)) %}
+  {% set t_has_pg = hv.host_has_postgres if (hv.host_has_postgres is defined) else (('postgres' in t_svcs) and (hv.postgres_enabled | default(postgres_enabled) | bool)) %}
+  {% set t_has_v4 = hv.host_has_v4 if (hv.host_has_v4 is defined) else (('v4' in t_svcs) and (hv.v4_enabled | default(v4_enabled) | bool)) %}
+  {% set t_has_fm = hv.host_has_fremisn if (hv.host_has_fremisn is defined) else (('fremisn' in t_svcs) and (hv.fremisn_enabled | default(fremisn_enabled) | bool)) %}
+  {% set t_has_lenz = hv.host_has_lenz if (hv.host_has_lenz is defined) else (('lenz' in t_svcs) and (hv.lenz_enabled | default(lenz_enabled) | bool)) %}
+  {% set t_gpu = hv.enable_nvidia_exporter if (hv.enable_nvidia_exporter is defined) else (t_label in gpu_nodes_live) %}
+  {% set t_node_port = hv.node_exporter_port | default(node_exporter_port) %}
+  {% set t_cad_port = hv.cadvisor_port | default(cadvisor_port) %}
+  {% set t_pg_port = hv.postgres_port | default(postgres_port) %}
+  {% set t_pg_exp_port = hv.postgres_exporter_port | default(postgres_exporter_port) %}
+  {% set t_v4_port = hv.v4_port | default(v4_port) %}
+  {% set t_fm_port = hv.fremisn_port | default(fremisn_port) %}
+  {% set t_lenz_port = hv.lenz_port | default(lenz_port) %}
+  {% set t_gpu_port = hv.nvidia_gpu_exporter_port | default(nvidia_gpu_exporter_port) %}
+  {% set node_targets = all_prom_targets | selectattr('labels.node', 'defined') | selectattr('labels.node', 'equalto', t_label) | list %}
+  {% set node_down = node_targets | rejectattr('health', 'equalto', 'up') | list | length %}
+  {% set exp_cls = 'down' if node_down > 0 else 'ok' %}
+  {% set exp_ports = ['node:' ~ t_node_port, 'cadvisor:' ~ t_cad_port] + (['gpu:' ~ t_gpu_port] if t_gpu else []) + (['pg-exp:' ~ t_pg_exp_port] if t_has_pg else []) %}
+  subgraph {{ tid }}_BOX["{{ t_label }} - {{ t_ip }}"]
+    {{ tid }}_EXP["Exporters: {{ exp_ports | join(', ') }}"]
+  {% if t_has_pg %}
+    {{ tid }}_PG["{{ hv.postgres_container_name | default(postgres_container_name) }} :{{ t_pg_port }}"]
+  {% endif %}
+  {% if t_has_v4 %}
+    {{ tid }}_V4["{{ hv.v4_container_name | default(v4_container_name) }} :{{ t_v4_port }}"]
+  {% endif %}
+  {% if t_has_fm %}
+    {{ tid }}_FM["{{ hv.fremisn_container_name | default(fremisn_container_name) }} :{{ t_fm_port }}"]
+  {% endif %}
+  {% if t_has_lenz %}
+    {{ tid }}_LZ["{{ hv.lenz_container_name | default(lenz_container_name) }} :{{ t_lenz_port }}"]
+  {% endif %}
+  end
+  class {{ tid }}_EXP {{ exp_cls }}
+  {% if ansible_play_hosts_all | length > 0 %}
+  H1_PROM -->|"scrape"| {{ tid }}_EXP
+  {% if t_has_pg %}
+  {{ tid }}_EXP -->|"query"| {{ tid }}_PG
+  class {{ tid }}_PG svc
+  {% endif %}
+  {% if t_has_v4 %}
+  H1_BBOX -->|"probe"| {{ tid }}_V4
+  class {{ tid }}_V4 svc
+  {% endif %}
+  {% if t_has_fm %}
+  H1_BBOX -->|"probe"| {{ tid }}_FM
+  class {{ tid }}_FM svc
+  {% endif %}
+  {% if t_has_lenz %}
+  H1_BBOX -->|"probe"| {{ tid }}_LZ
+  class {{ tid }}_LZ svc
+  {% endif %}
+  {% endif %}
+{% endfor %}
+```
+
+---
+
+## Hub Status
+
+| Host | Grafana URL | Prometheus URL | Targets UP | Targets DOWN | Status |
+|---|---|---|---|---|---|
+{% for h in ansible_play_hosts_all %}
+{% set hv = hostvars[h] | default({}) %}
+{% if hv.mon_failures is not defined %}
+| `{{ h }}` | `-` | `-` | `-` | `-` | UNREACHABLE |
+{% else %}
+| `{{ h }}` | `http://{{ hv.mon_public_host }}:{{ hv.grafana_port }}` | `http://{{ hv.mon_public_host }}:{{ hv.prometheus_port }}` | {{ hv.mon_targets_up | default(0) }} | {{ hv.mon_targets_down | default(0) }} | {{ 'OK' if hv.mon_failures | length == 0 else 'FAILED: ' ~ (hv.mon_failures | join('; ')) }} |
+{% endif %}
+{% endfor %}
+
+---
+
+## Monitored Targets ({{ targets_list | length }} Nodes)
+
+| Node Label | IP | Active Services & Ports | Exporters | GPU | Live Status |
+|---|---|---|---|---|---|
+{% for t in targets_list %}
+{% set hv = hostvars[t] | default({}) %}
+{% set t_label = hv.effective_node_label | default(hv.node_label | default(t)) %}
+{% set t_ip = hv.target_scrape_ip | default(hv.scrape_ip | default(hv.ansible_host | default(t))) %}
+{% set t_svcs_raw = hv.services | default(services | default('postgres,v4,fremisn,lenz')) %}
+{% set t_svcs = hv.parsed_services if (hv.parsed_services is defined) else ([] if ((t_svcs_raw | string | trim | lower) in ['', 'none']) else ((t_svcs_raw | string).split(',') | map('trim') | map('lower') | reject('equalto', '') | reject('equalto', 'none') | list)) %}
+{% set t_has_pg = hv.host_has_postgres if (hv.host_has_postgres is defined) else (('postgres' in t_svcs) and (hv.postgres_enabled | default(postgres_enabled) | bool)) %}
+{% set t_has_v4 = hv.host_has_v4 if (hv.host_has_v4 is defined) else (('v4' in t_svcs) and (hv.v4_enabled | default(v4_enabled) | bool)) %}
+{% set t_has_fm = hv.host_has_fremisn if (hv.host_has_fremisn is defined) else (('fremisn' in t_svcs) and (hv.fremisn_enabled | default(fremisn_enabled) | bool)) %}
+{% set t_has_lenz = hv.host_has_lenz if (hv.host_has_lenz is defined) else (('lenz' in t_svcs) and (hv.lenz_enabled | default(lenz_enabled) | bool)) %}
+{% set t_gpu = hv.enable_nvidia_exporter if (hv.enable_nvidia_exporter is defined) else (t_label in gpu_nodes_live) %}
+{% set svc_items = ([] + (['postgres:' ~ (hv.postgres_port | default(postgres_port))] if t_has_pg else []) + (['v4:' ~ (hv.v4_port | default(v4_port))] if t_has_v4 else []) + (['fremisn:' ~ (hv.fremisn_port | default(fremisn_port))] if t_has_fm else []) + (['lenz:' ~ (hv.lenz_port | default(lenz_port))] if t_has_lenz else [])) %}
+{% set exp_items = ['node:' ~ (hv.node_exporter_port | default(node_exporter_port)), 'cadvisor:' ~ (hv.cadvisor_port | default(cadvisor_port))] + (['pg-exp:' ~ (hv.postgres_exporter_port | default(postgres_exporter_port))] if t_has_pg else []) + (['gpu:' ~ (hv.nvidia_gpu_exporter_port | default(nvidia_gpu_exporter_port))] if t_gpu else []) %}
+{% set node_targets = all_prom_targets | selectattr('labels.node', 'defined') | selectattr('labels.node', 'equalto', t_label) | list %}
+{% set node_down = node_targets | rejectattr('health', 'equalto', 'up') | list | length %}
+| `{{ t_label }}` | `{{ t_ip }}` | {{ svc_items | join(', ') if svc_items | length > 0 else 'hub/host-only' }} | `{{ exp_items | join(', ') }}` | {{ 'yes' if t_gpu else 'no' }} | {{ 'UP (' ~ (node_targets | length) ~ ')' if (node_targets | length > 0 and node_down == 0) else ('DOWN (' ~ node_down ~ '/' ~ (node_targets | length) ~ ')' if node_down > 0 else 'PENDING') }} |
+{% endfor %}
+
+{% set down_targets = all_prom_targets | rejectattr('health', 'equalto', 'up') | list %}
+{% if down_targets | length > 0 %}
+---
+
+## Target DOWN ({{ down_targets | length }})
+
+| Node | Job | Instance | Error |
+|---|---|---|---|
+{% for dt in down_targets %}
+| `{{ dt.labels.node | default('-') }}` | `{{ dt.labels.job | default('-') }}` | `{{ dt.labels.instance | default('-') }}` | {{ (dt.lastError | default('-')) | replace('|', '/') | replace('\n', ' ') }} |
+{% endfor %}
+{% endif %}
