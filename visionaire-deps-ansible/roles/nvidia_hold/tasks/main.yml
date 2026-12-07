@@ -11,7 +11,7 @@
 - name: "Hold {{ nvidia_hold_label }} agar tidak auto-update (apt-mark hold)"
   ansible.builtin.shell: |
     installed=$(dpkg-query -W -f='${Status}\t${Package}\n' 2>/dev/null \
-      | awk '$1=="install" && $3=="installed" {print $4}' \
+      | awk '($1=="install" || $1=="hold") && $3=="installed" {print $4}' \
       | grep -E '{{ nvidia_hold_pattern }}' \
       | sort -u || true)
     if [ -z "$installed" ]; then

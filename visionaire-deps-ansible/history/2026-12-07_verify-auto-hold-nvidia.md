@@ -64,3 +64,25 @@ ansible-playbook playbooks/verify-dependencies.yml -e "verify_enforce_nvidia_hol
 - `--list-tasks` pada `verify-dependencies.yml` dan `site.yml --tags verify` memastikan urutan: `gpu_facts` -> `nvidia-smi` -> deteksi NVML mismatch -> reboot -> re-check -> Docker/Runtime -> `nvidia_hold` -> `verify_nvidia_hold` -> CSV.
 - Uji Jinja2 untuk skenario `cpu_only`, `gpu_ok`, `gpu_mismatch_reboot_ok`, dan `gpu_other_err` sesuai harapan.
 - `git diff --check` bersih.
+
+---
+
+# Tambahan: Fix False-Negative `hold ok installed` & Race Condition `Docker service` Pasca-Reboot
+
+## Tujuan
+Menghilangkan 2 false-negative pada `verify-dependencies.yml` setelah auto-reboot & auto-hold di `192.168.103.88`.
+
+## Perubahan
+- `roles/verify_deps/tasks/main.yml`, `roles/nvidia_hold/tasks/main.yml`, `roles/nvidia_driver/tasks/main.yml`: ubah filter `awk '$1=="install" && $3=="installed"'` menjadi `awk '($1=="install" || $1=="hold") && $3=="installed"'` karena `apt-mark hold` mengubah status dpkg dari `install` menjadi `hold`.
+- `roles/verify_deps/tasks/main.yml`: pindahkan `Verifikasi: Docker data-root aktif` (`docker info`) sebelum `Verifikasi: Docker service aktif` (`systemctl is-active docker`) serta tambahkan retry (`retries: 24`, `delay: 5`) saat status masih `activating` atau baru selesai auto-reboot.
+
+## Command penting
+```bash
+ansible-playbook playbooks/verify-dependencies.yml --limit 192.168.103.88
+```
+
+## Verifikasi
+- `--syntax-check` lulus untuk `install-dependencies.yml`, `verify-dependencies.yml`, `full-deploy.yml`, dan `site.yml`.
+- `--list-tasks` memastikan `Verifikasi: Docker data-root aktif` berjalan sebelum `Verifikasi: Docker service aktif`.
+- Uji bash `dpkg-query` (`hold ok installed`, `install ok installed`, `deinstall ok config-files`) lulus (`DPKG_HOLD_AWK_OK`).
+- `git diff --check` bersih.

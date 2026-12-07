@@ -44,7 +44,7 @@
     - name: Cek paket driver NVIDIA yang sudah terinstall (dpkg)
       ansible.builtin.shell: |
         dpkg-query -W -f='${Status} ${Package}\n' 'nvidia-driver-*' 2>/dev/null \
-          | awk '$1=="install" && $3=="installed" {print $4}' | head -1
+          | awk '($1=="install" || $1=="hold") && $3=="installed" {print $4}' | head -1
       register: nvidia_pkg_probe
       changed_when: false
       check_mode: false

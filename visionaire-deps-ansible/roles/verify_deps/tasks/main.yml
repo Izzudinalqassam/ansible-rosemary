@@ -84,19 +84,25 @@
   failed_when: false
   check_mode: false
 
-- name: "Verifikasi: Docker service aktif"
-  ansible.builtin.command: systemctl is-active docker
-  register: verify_docker_service
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
 - name: "Verifikasi: Docker data-root aktif"
   ansible.builtin.command: docker info --format '{% raw %}{{.DockerRootDir}}{% endraw %}'
   register: verify_docker_root
   changed_when: false
   failed_when: false
   check_mode: false
+
+- name: "Verifikasi: Docker service aktif"
+  ansible.builtin.command: systemctl is-active docker
+  register: verify_docker_service
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  until: >-
+    (verify_docker_service.stdout | default('') | trim) == 'active'
+    or (not (nvidia_auto_rebooted | default(false) | bool)
+        and (verify_docker_service.stdout | default('') | trim) != 'activating')
+  retries: 24
+  delay: 5
 
 - name: "Verifikasi: docker-compose terinstall"
   ansible.builtin.command: docker-compose --version
@@ -133,7 +139,7 @@
 - name: "Verifikasi: NVIDIA Driver di-HOLD (anti auto-update)"
   ansible.builtin.shell: |
     pkgs=$(dpkg-query -W -f='${Status}\t${Package}\n' 2>/dev/null \
-      | awk '$1=="install" && $3=="installed" {print $4}' \
+      | awk '($1=="install" || $1=="hold") && $3=="installed" {print $4}' \
       | grep -E '^(nvidia-driver-|nvidia-dkms-|libnvidia-compute-)' \
       | sort -u || true)
     if [ -z "$pkgs" ]; then

@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-07 13:02 — Fix false-negative dpkg-query hold & Docker service race pasca-reboot
+- **Status:** done
+- **Diubah:** `roles/verify_deps/tasks/main.yml`, `roles/nvidia_hold/tasks/main.yml`, `roles/nvidia_driver/tasks/main.yml` — perbaiki filter `dpkg-query` agar menerima status `hold ok installed` selain `install ok installed`, pindahkan `Verifikasi: Docker data-root aktif` sebelum `Docker service aktif`, dan tambah `until/retries/delay` (maks 120s) pada `systemctl is-active docker` pasca-reboot.
+- **Blocker:** none
+- **Last State / Next Step:** Semua playbook lulus `--syntax-check`, `--list-tasks` sesuai urutan, uji bash `dpkg-query` (`hold ok installed` / `install ok installed` / `deinstall`) lulus, dan `git diff --check` bersih. Siap re-run ke `192.168.103.88` (`ansible-playbook playbooks/verify-dependencies.yml --limit 192.168.103.88`).
+
 ## 2026-12-07 12:52 — Auto-reboot saat NVML Driver/library version mismatch di verify-dependencies.yml
 - **Status:** done
 - **Diubah:** `inventory/group_vars/all.yml`, `inventory/group_vars/all.yml.example`, `roles/verify_deps/tasks/main.yml`, `playbooks/verify-dependencies.yml`, `README.md` — tambah `verify_reboot_on_nvml_mismatch: true`; saat `nvidia-smi` gagal dengan `Driver/library version mismatch`, `verify_deps` otomatis reboot server, cek ulang `nvidia-smi`, lanjut verifikasi Docker/Runtime, dan langsung auto-hold driver & toolkit NVIDIA.
