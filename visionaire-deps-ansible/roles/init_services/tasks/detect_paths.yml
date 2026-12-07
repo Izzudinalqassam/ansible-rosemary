@@ -14,9 +14,18 @@
   ansible.builtin.set_fact:
     deploy_root: "{{ deploy_root_if_data_exists if data_dir_check.stat.exists else deploy_root_if_no_data }}"
 
+- name: Set IP target per server (auto = IP host masing-masing)
+  ansible.builtin.set_fact:
+    resolved_target_ip: >-
+      {{
+        (ansible_host | default(inventory_hostname))
+        if ((target_ip | default('auto') | string | trim | lower) in ['', 'auto'])
+        else (target_ip | string | trim)
+      }}
+
 - name: Tampilkan lokasi deployment
   ansible.builtin.debug:
-    msg: "Deployment root: {{ deploy_root }} ({{ '/data ditemukan' if data_dir_check.stat.exists else '/data tidak ada' }})"
+    msg: "Deployment root: {{ deploy_root }} ({{ '/data ditemukan' if data_dir_check.stat.exists else '/data tidak ada' }}) | Target IP: {{ resolved_target_ip }}"
 
 # --- Parse input optional services dari user ---
 
@@ -26,7 +35,7 @@
 
 - name: Gabungkan service mandatory + optional
   ansible.builtin.set_fact:
-    all_services: "{{ mandatory_services + optional_services }}"
+    all_services: "{{ (mandatory_services + optional_services) | unique }}"
 
 - name: Tampilkan daftar service yang akan diinisialisasi
   ansible.builtin.debug:

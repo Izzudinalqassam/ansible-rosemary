@@ -116,3 +116,32 @@ ansible-playbook playbooks/install-dependencies.yml -e '{"install_batch_size":[2
 - `--list-tasks` pada `install-dependencies.yml` dan `site.yml --tags deps` terverifikasi rapi.
 - Simulasi `ansible-playbook` untuk 4 skenario (`tesla_p4_auto`, `rtx4090_auto`, `t4_pin550_auto`, `tesla_p4_pin550_auto`) seluruhnya PASS.
 - `git diff --check` bersih.
+
+---
+
+# Tambahan: Fix `full-deploy.yml` & Sembunyikan `compose-examples/` dari Git
+
+## Tujuan
+Memperbaiki bug urutan/multi-server/`--check` pada `full-deploy.yml` beserta role pendukungnya, serta mengeluarkan `compose-examples/` dari tracking Git tanpa menghapus file lokal.
+
+## Perubahan
+- `.gitignore` & `git rm -r --cached compose-examples`: abaikan & untrack `compose-examples/` (9 folder lokal tetap utuh di disk).
+- `playbooks/full-deploy.yml`: pindahkan `set-timezone.yml` setelah `install-dependencies.yml` agar Bootstrap Python3 jalan terlebih dahulu di server fresh.
+- `roles/set_timezone/tasks/main.yml` & `roles/init_folders/tasks/main.yml`: tambah `check_mode: false` dan guard `not ansible_check_mode` agar aman dijalankan dengan `--check`.
+- `playbooks/init-services.yml` & `roles/init_services/tasks/*`:
+  - `target_ip` default `"auto"` → memakai IP masing-masing server (`ansible_host | default(inventory_hostname)`), aman untuk multi-server.
+  - `all_services` di-dedup dengan `| unique`, `needs_analytic_volume | bool`, `copy` memakai `backup: yes`, `replace_ip.yml` dibatasi ke `all_services` dan aman di `--check`.
+
+## Command penting
+```bash
+git rm -r --cached compose-examples
+ansible-playbook playbooks/full-deploy.yml --syntax-check
+ansible-playbook playbooks/full-deploy.yml -e "target_ip=auto optional_services_input=v4,liodra"
+```
+
+## Verifikasi
+- `--syntax-check` lulus untuk seluruh 7 playbook (`full-deploy.yml`, `set-timezone.yml`, `init-folders.yml`, `init-services.yml`, `install-dependencies.yml`, `verify-dependencies.yml`, `site.yml`).
+- `--list-tasks` memastikan urutan play: `install-dependencies` → `set-timezone` → `verify-dependencies` → `init-folders` → `init-services`.
+- `git ls-files compose-examples` = `0`, folder lokal `compose-examples/` = `9`, `git check-ignore -v` cocok dengan `visionaire-deps-ansible/.gitignore`.
+- Uji `resolved_target_ip` (`auto`, `""`, custom IP) dan `all_services | unique` lulus di `ansible-playbook`.
+- `git diff --check` bersih.

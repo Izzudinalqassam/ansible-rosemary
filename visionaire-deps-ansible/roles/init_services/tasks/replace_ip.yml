@@ -13,21 +13,24 @@
       - "docker-compose.yml"
     recurse: true
   register: compose_files
+  check_mode: false
+  when: data_dir_check is defined
 
-- name: "Replace placeholder {ip} → {{ target_ip }}"
+- name: "Replace placeholder {ip} → {{ resolved_target_ip }}"
   ansible.builtin.replace:
     path: "{{ item.path }}"
     regexp: '\{ip\}'
-    replace: "{{ target_ip }}"
-  loop: "{{ compose_files.files }}"
+    replace: "{{ resolved_target_ip }}"
+  loop: "{{ compose_files.files | default([]) }}"
   loop_control:
     label: "{{ item.path | regex_replace(deploy_root + '/', '') }}"
+  when: (item.path | dirname | basename) in all_services
   register: ip_replacements
 
 - name: Tampilkan hasil replacement
   ansible.builtin.debug:
     msg: >-
       IP replacement:
-      {% for result in ip_replacements.results %}
+      {% for result in ip_replacements.results | default([]) if not (result.skipped | default(false)) %}
       {{ result.item.path | regex_replace(deploy_root + '/', '') }}: {{ 'diganti' if result.changed else 'tidak ada placeholder' }}
       {% endfor %}

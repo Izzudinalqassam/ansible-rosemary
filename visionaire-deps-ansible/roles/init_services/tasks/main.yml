@@ -31,7 +31,7 @@
       - "===================================================="
       - "Server          : {{ inventory_hostname }}"
       - "Deploy root     : {{ deploy_root }}"
-      - "Target IP       : {{ target_ip }}"
+      - "Target IP       : {{ resolved_target_ip }}"
       - "Service wajib   : {{ mandatory_services | join(', ') }}"
       - "Service opsional: {{ optional_services | join(', ') | default('(tidak ada)', true) }}"
       - "===================================================="

@@ -2,6 +2,9 @@
 inventory/group_vars/all.yml
 inventory/hosts.ini
 
+# Template compose privat (tidak dipublikasikan ke repo)
+compose-examples/
+
 # Output runtime Ansible
 logs/*
 !logs/.gitkeep

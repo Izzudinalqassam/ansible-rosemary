@@ -12,6 +12,7 @@
   register: network_check
   changed_when: false
   failed_when: false
+  check_mode: false
 
 - name: Buat docker network nf-visionaire
   ansible.builtin.command: docker network create nf-visionaire
@@ -20,7 +21,7 @@
 
 - name: Info network
   ansible.builtin.debug:
-    msg: "{{ 'Docker network nf-visionaire dibuat.' if (network_created is defined and network_created.changed) else 'Docker network nf-visionaire sudah ada, skip.' }}"
+    msg: "{{ 'Docker network nf-visionaire dibuat.' if (network_created is changed) else 'Docker network nf-visionaire sudah ada, skip.' }}"
 
 # --- Docker Volume: analytic-volume (hanya kalau service yang butuh terpilih) ---
 
@@ -33,15 +34,16 @@
   register: volume_check
   changed_when: false
   failed_when: false
-  when: needs_analytic_volume
+  check_mode: false
+  when: needs_analytic_volume | bool
 
 - name: Buat docker volume analytic-volume
   ansible.builtin.command: docker volume create analytic-volume
   when:
-    - needs_analytic_volume
+    - needs_analytic_volume | bool
     - volume_check.rc != 0
   register: volume_created
 
 - name: Info volume
   ansible.builtin.debug:
-    msg: "{{ 'Docker volume analytic-volume dibuat.' if (volume_created is defined and volume_created.changed) else ('Docker volume analytic-volume sudah ada, skip.' if needs_analytic_volume else 'analytic-volume tidak dibutuhkan, skip.') }}"
+    msg: "{{ 'Docker volume analytic-volume dibuat.' if (volume_created is changed) else ('Docker volume analytic-volume sudah ada, skip.' if (needs_analytic_volume | bool) else 'analytic-volume tidak dibutuhkan, skip.') }}"

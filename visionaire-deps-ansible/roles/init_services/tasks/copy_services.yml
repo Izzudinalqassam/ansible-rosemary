@@ -11,6 +11,7 @@
     dest: "{{ deploy_root }}/{{ item }}/"
     mode: "0644"
     directory_mode: "0755"
+    backup: yes
   loop: "{{ all_services }}"
   loop_control:
     label: "{{ item }} → {{ deploy_root }}/{{ item }}/"

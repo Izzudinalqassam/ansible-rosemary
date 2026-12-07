@@ -9,6 +9,7 @@
   ansible.builtin.command: timedatectl show --property=Timezone --value
   register: current_tz
   changed_when: false
+  check_mode: false
 
 - name: Info timezone saat ini
   ansible.builtin.debug:
@@ -22,7 +23,9 @@
   ansible.builtin.command: timedatectl show --property=Timezone --value
   register: verify_tz
   changed_when: false
-  when: current_tz.stdout | trim != "Asia/Jakarta"
+  when:
+    - current_tz.stdout | trim != "Asia/Jakarta"
+    - not ansible_check_mode
 
 - name: Pastikan timezone sudah benar
   ansible.builtin.assert:
@@ -30,6 +33,7 @@
       - (verify_tz.stdout | default(current_tz.stdout)) | trim == "Asia/Jakarta"
     fail_msg: "❌ Gagal set timezone ke Asia/Jakarta. Timezone sekarang: {{ (verify_tz.stdout | default(current_tz.stdout)) | trim }}"
     success_msg: "✅ Timezone sudah Asia/Jakarta (WIB, +0700)"
+  when: not ansible_check_mode
 
 - name: Hasil
   ansible.builtin.debug:

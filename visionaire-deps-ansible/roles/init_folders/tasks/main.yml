@@ -35,6 +35,7 @@
   register: network_check
   changed_when: false
   failed_when: false
+  check_mode: false
 
 - name: Buat docker network nf-visionaire
   ansible.builtin.command: docker network create nf-visionaire
@@ -51,6 +52,7 @@
   register: volume_check
   changed_when: false
   failed_when: false
+  check_mode: false
 
 - name: Buat docker volume analytic-volume
   ansible.builtin.command: docker volume create analytic-volume

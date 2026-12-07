@@ -4,19 +4,19 @@
 # Prasyarat: Server Ubuntu 22.04+ dengan akses SSH
 # Jalankan: ansible-playbook playbooks/full-deploy.yml
 # Non-interaktif: ansible-playbook playbooks/full-deploy.yml \
-#                   -e "target_ip=x.x.x.x" \
+#                   -e "target_ip=auto" \
 #                   -e "optional_services_input=v4,liodra"
 #
 # Urutan eksekusi:
-#   0. set-timezone.yml          → Set timezone ke Asia/Jakarta
-#   1. install-dependencies.yml  → Install semua dependency
-#   2. verify-dependencies.yml   → Verifikasi (gagal = stop)
-#   3. init-folders.yml          → Buat folder + docker network/volume
-#   4. init-services.yml         → Copy compose + replace IP
+#   1. install-dependencies.yml  → Bootstrap Python + install semua dependency
+#   2. set-timezone.yml          → Set timezone ke Asia/Jakarta (setelah Python siap)
+#   3. verify-dependencies.yml   → Verifikasi (gagal = stop)
+#   4. init-folders.yml          → Buat folder + docker network/volume
+#   5. init-services.yml         → Copy compose + replace IP
 # =====================================================================
 
-- import_playbook: set-timezone.yml
 - import_playbook: install-dependencies.yml
+- import_playbook: set-timezone.yml
 - import_playbook: verify-dependencies.yml
 - import_playbook: init-folders.yml
 - import_playbook: init-services.yml

@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-07 13:45 — Fix full-deploy.yml & sembunyikan compose-examples dari Git
+- **Status:** done
+- **Diubah:** `.gitignore`, `playbooks/full-deploy.yml`, `playbooks/init-services.yml`, `roles/set_timezone/tasks/main.yml`, `roles/init_folders/tasks/main.yml`, `roles/init_services/tasks/{main,detect_paths,docker_prerequisites,copy_services,replace_ip}.yml` — untrack & ignore `compose-examples/` (file lokal utuh), pindahkan `set-timezone.yml` setelah `install-dependencies.yml` (setelah bootstrap Python3), tambah `check_mode: false`/guard `--check` di `set_timezone`/`init_folders`/`init_services`, buat `target_ip` default `auto` per host untuk multi-server, tambah `backup: yes` & `| unique` & filter `all_services` saat replace `{ip}`.
+- **Blocker:** none
+- **Last State / Next Step:** Semua 7 playbook lulus `--syntax-check`, `compose-examples/` ter-untrack (`0` tracked, `9` folder lokal utuh) & ter-ignore, `resolved_target_ip` & dedup `all_services` terverifikasi. Saat siap, commit & push perubahan agar `compose-examples/` hilang dari HEAD remote repo (catatan: commit history lama tetap menyimpan sampai git history dibersihkan manual).
+
 ## 2026-12-07 13:25 — Batch rollout (`serial`) & auto-detect `-open` vs proprietary sesuai GPU
 - **Status:** done
 - **Diubah:** `roles/nvidia_driver/tasks/main.yml`, `playbooks/install-dependencies.yml`, `README.md` — deteksi dukungan `-open` berbasis `ubuntu-drivers devices` (`gpu_supports_open`) agar GPU Pascal/Tesla P4 otomatis dapat proprietary sementara GPU Turing+ dapat `-open`; gabungkan play install menjadi batch rollout `serial: "{{ install_batch_size | default(5) }}"` + `max_fail_percentage: "{{ install_max_fail_percentage | default(30) }}"`.

@@ -4,7 +4,7 @@
 # Prasyarat: Docker terinstall, folder deployment sudah ada (atau akan dibuat)
 # Jalankan: ansible-playbook playbooks/init-services.yml
 # Non-interaktif: ansible-playbook playbooks/init-services.yml \
-#                   -e "target_ip=x.x.x.x" \
+#                   -e "target_ip=auto" \
 #                   -e "optional_services_input=v4,liodra"
 # Side Effects: Copy compose files, replace IP, buat docker network/volume
 #
@@ -24,22 +24,14 @@
 
   vars_prompt:
     - name: target_ip
-      prompt: "\n====================================================\nINISIALISASI SERVICE VISIONAIRE\n====================================================\n\nMasukkan IP address server untuk deployment"
+      prompt: "\n====================================================\nINISIALISASI SERVICE VISIONAIRE\n====================================================\n\nMasukkan IP address untuk placeholder {ip} (Enter / 'auto' = pakai IP masing-masing server)"
       private: false
+      default: "auto"
 
     - name: optional_services_input
       prompt: "\nService WAJIB (otomatis): database, dashboard\n\nService TAMBAHAN yang tersedia:\n  v4, v4-intel-nuc, v4-offline-analysis,\n  fremisn-cpu, fremisn-gpu, liodra, qwertex\n\nPilih service tambahan (pisahkan koma, kosongkan jika tidak ada)"
       private: false
       default: ""
-
-  pre_tasks:
-    - name: "Validasi — target_ip tidak boleh kosong"
-      ansible.builtin.fail:
-        msg: |
-          ❌ target_ip tidak boleh kosong.
-          Jalankan ulang dan masukkan IP yang valid, atau gunakan:
-            ansible-playbook playbooks/init-services.yml -e "target_ip=x.x.x.x"
-      when: target_ip is not defined or target_ip | trim == ""
 
   roles:
     - init_services
