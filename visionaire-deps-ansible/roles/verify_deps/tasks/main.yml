@@ -2,11 +2,12 @@
 # =====================================================================
 # Tujuan: Verifikasi semua dependencies + laporan ringkas seluruh fleet
 # Caller: playbooks/verify-dependencies.yml (dan full-deploy.yml / site.yml)
-# Dependensi: role gpu_facts (meta), roles nvidia_driver, docker, nvidia_docker, docker_compose
+# Dependensi: role gpu_facts (meta), role nvidia_hold, roles nvidia_driver, docker, nvidia_docker, docker_compose
 # Main Functions: cek python3, docker, service, docker-compose, data-root, nvidia-smi,
-#                 runtime nvidia -> tulis CSV report (control node) -> fail per host bermasalah
-# Side Effects: tulis {{ verify_report_dir }}/verify-<timestamp>.csv di control node
-#               (server target: read-only)
+#                 runtime nvidia -> auto-hold NVIDIA (jika driver aktif) -> cek hold -> CSV report -> fail per host bermasalah
+# Side Effects: tulis {{ verify_report_dir }}/verify-<timestamp>.csv di control node;
+#               pada server GPU dengan nvidia-smi OK & verify_enforce_nvidia_hold=true:
+#               apt-mark hold paket NVIDIA & tulis /etc/apt/apt.conf.d/99nvidia-hold-unattended
 # =====================================================================
 
 # --- Jalankan semua pengecekan (tidak langsung fail, dikumpulkan dulu) ---
@@ -65,6 +66,19 @@
   failed_when: false
   check_mode: false
   when: has_nvidia_gpu | bool
+
+- name: "Enforce: Hold auto-update paket NVIDIA (driver & toolkit)"
+  ansible.builtin.import_role:
+    name: nvidia_hold
+  vars:
+    nvidia_hold_pattern: '^(nvidia-|libnvidia-|xserver-xorg-video-nvidia-|nvidia-container-toolkit|libnvidia-container)'
+    nvidia_hold_label: "driver & container toolkit NVIDIA"
+    nvidia_write_unattended_blacklist: true
+  when:
+    - has_nvidia_gpu | bool
+    - verify_nvidia_smi.rc | default(1) == 0
+    - nvidia_hold_packages | default(true) | bool
+    - verify_enforce_nvidia_hold | default(true) | bool
 
 - name: "Verifikasi: NVIDIA Driver di-HOLD (anti auto-update)"
   ansible.builtin.shell: |

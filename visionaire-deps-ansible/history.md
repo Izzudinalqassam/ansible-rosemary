@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-07 12:42 — Auto-HOLD driver NVIDIA setelah verifikasi di verify-dependencies.yml
+- **Status:** done
+- **Diubah:** `roles/nvidia_hold/` (baru), `roles/verify_deps/tasks/main.yml`, `roles/nvidia_driver/tasks/main.yml`, `roles/nvidia_docker/tasks/main.yml`, `playbooks/verify-dependencies.yml`, `inventory/group_vars/all.yml`, `inventory/group_vars/all.yml.example`, `README.md` — ekstrak logic hold (`apt-mark hold` + `/etc/apt/apt.conf.d/99nvidia-hold-unattended`) ke role reusable `nvidia_hold`, lalu panggil dari `verify_deps` ketika server GPU lolos `nvidia-smi` (`verify_enforce_nvidia_hold: true`).
+- **Blocker:** none
+- **Last State / Next Step:** Semua playbook lulus `--syntax-check`, `--list-tasks` termasuk `site.yml --tags verify` memuat `nvidia_hold` di urutan yang tepat, dan `git diff --check` bersih. Siap dijalankan langsung ke server GPU atau Mini PC.
+
 ## 2026-12-06 17:28 — Validasi node CPU-only (Mini PC/NUC) vs GPU & auto-HOLD driver NVIDIA
 - **Status:** done
 - **Diubah:** `inventory/group_vars/all.yml`, `inventory/group_vars/all.yml.example`, `roles/gpu_facts/tasks/main.yml`, `roles/nvidia_driver/tasks/main.yml`, `roles/nvidia_docker/tasks/main.yml`, `roles/verify_deps/tasks/main.yml`, `README.md` — tambah `expect_gpu` (`"auto"` / `true` / `false`) dan `node_type` (`GPU` / `CPU-only`), tambah auto-HOLD (`apt-mark hold` + `/etc/apt/apt.conf.d/99nvidia-hold-unattended`) untuk paket driver NVIDIA & NVIDIA Container Toolkit, serta verifikasi status hold + ringkasan GPU/CPU-only di laporan CSV fleet.

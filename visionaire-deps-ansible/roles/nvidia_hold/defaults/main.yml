@@ -1,0 +1,10 @@
+---
+# =====================================================================
+# Tujuan: Default parameter untuk role nvidia_hold
+# Caller: role nvidia_hold (via import_role dari nvidia_driver, nvidia_docker, verify_deps)
+# Side Effects: None
+# =====================================================================
+
+nvidia_hold_pattern: '^(nvidia-|libnvidia-|xserver-xorg-video-nvidia-|nvidia-container-toolkit|libnvidia-container)'
+nvidia_hold_label: "paket NVIDIA"
+nvidia_write_unattended_blacklist: true

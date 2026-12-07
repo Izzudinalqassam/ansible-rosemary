@@ -3,11 +3,15 @@
 # Tujuan: Verifikasi seluruh dependencies sudah terinstall dengan benar
 # Prasyarat: Sudah menjalankan install-dependencies.yml
 # Jalankan: ansible-playbook playbooks/verify-dependencies.yml
-# Side Effects: Server target read-only. Control node: tulis reports/verify-<timestamp>.csv
+# Side Effects: Control node tulis reports/verify-<timestamp>.csv.
+#               Server GPU dengan nvidia-smi OK & verify_enforce_nvidia_hold=true:
+#               apt-mark hold paket NVIDIA & tulis /etc/apt/apt.conf.d/99nvidia-hold-unattended.
+#               (Mode read-only: -e "verify_enforce_nvidia_hold=false")
 #
 # Yang dicek:
 #   - Python3, Docker, Docker service, data-root, docker-compose (versi)
 #   - NVIDIA Driver + NVIDIA Runtime (jika server ada GPU, deteksi via sysfs)
+#   - Auto-hold driver & toolkit NVIDIA (lalu verifikasi status hold)
 # Output: ringkasan fleet (OK / FAILED / UNREACHABLE) + CSV di folder reports/
 # =====================================================================
 

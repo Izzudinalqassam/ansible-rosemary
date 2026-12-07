@@ -155,6 +155,7 @@ File: `inventory/group_vars/all.yml`
 | `nvidia_driver_version` | Pin versi driver NVIDIA untuk fleet (kosong = auto) | `""` |
 | `nvidia_driver_flavor` | Varian kernel module (`auto` / `open` / `proprietary`) | `"auto"` |
 | `nvidia_hold_packages` | Auto `apt-mark hold` + blacklist `unattended-upgrades` paket NVIDIA | `true` |
+| `verify_enforce_nvidia_hold` | Otomatis terapkan hold NVIDIA saat `verify-dependencies.yml` jika `nvidia-smi` OK | `true` |
 | `expect_gpu` | Mode validasi GPU (`"auto"` / `true` wajib GPU / `false` paksa CPU-only) | `"auto"` |
 | `reboot_on_pending_reboot` | Reboot jika `/var/run/reboot-required` bukan dari NVIDIA | `false` |
 | `docker_relocate_existing` | Pindah data-root meski sudah ada image/container | `false` |
@@ -194,6 +195,7 @@ visionaire-deps-ansible/
 ├── roles/                         # Logic Ansible (tidak perlu diedit)
 │   ├── set_timezone/              #   Set timezone Asia/Jakarta
 │   ├── gpu_facts/                 #   Deteksi GPU NVIDIA via sysfs
+│   ├── nvidia_hold/               #   Hold auto-update paket NVIDIA + blacklist unattended-upgrades
 │   ├── nvidia_driver/             #   Install NVIDIA driver + reboot
 │   ├── docker/                    #   Install Docker CE + atur data-root
 │   │   └── templates/daemon.json.j2
@@ -356,7 +358,7 @@ sudo apt-mark unhold $(apt-mark showhold | grep -E 'nvidia|libnvidia')
 
 ### 3. `verify-dependencies.yml`
 
-**Tujuan:** Verifikasi semua dependency sudah terinstall dengan benar dan menghasilkan ringkasan fleet CSV.
+**Tujuan:** Verifikasi semua dependency sudah terinstall dengan benar, otomatis mengunci (hold) auto-update driver & toolkit NVIDIA pada server GPU yang drivernya aktif (`nvidia-smi` OK), dan menghasilkan ringkasan fleet CSV.
 
 **Kapan digunakan:**
 - Setelah menjalankan `install-dependencies.yml`
@@ -387,6 +389,9 @@ ansible-playbook playbooks/verify-dependencies.yml
 
 # Server tertentu
 ansible-playbook playbooks/verify-dependencies.yml --limit 192.168.100.1
+
+# Mode read-only murni (tanpa auto-hold paket NVIDIA)
+ansible-playbook playbooks/verify-dependencies.yml -e "verify_enforce_nvidia_hold=false"
 ```
 
 **Output yang diharapkan:**
