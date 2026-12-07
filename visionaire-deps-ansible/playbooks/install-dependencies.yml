@@ -1,22 +1,27 @@
 ---
 # =====================================================================
-# Tujuan: Install seluruh dependencies VisionAIre (siap 1 s/d 100+ server)
+# Tujuan: Install seluruh dependencies VisionAIre secara bertahap (1 s/d 100+ server)
 # Prasyarat: Server Ubuntu 22.04 / 24.04 dengan akses SSH + sudo
-# Jalankan: ansible-playbook playbooks/install-dependencies.yml
-# Ulangi host gagal saja: ansible-playbook playbooks/install-dependencies.yml --limit @retry/install-dependencies.retry
+# Jalankan (default batch 5 server per gelombang):
+#   ansible-playbook playbooks/install-dependencies.yml
+# Ubah ukuran batch (20 server -> 5, 15 server -> 5, 100 server -> 10-20):
+#   ansible-playbook playbooks/install-dependencies.yml -e "install_batch_size=10"
+# Progressive canary (2 dulu -> 5 -> 10 per gelombang):
+#   ansible-playbook playbooks/install-dependencies.yml -e '{"install_batch_size":[2,5,10]}'
+# Ulangi host gagal saja:
+#   ansible-playbook playbooks/install-dependencies.yml --limit @retry/install-dependencies.retry
 # Side Effects: Install packages, reboot server (hanya jika driver NVIDIA baru / belum aktif)
 #
 # Urutan:
 #   1. Bootstrap Python3 (untuk server fresh) + tunggu cloud-init
-#   2. Install NVIDIA Driver + reboot otomatis (skip di server CPU-only)
-#   3. Install Docker CE + NVIDIA Container Toolkit + docker-compose
+#   2. Per batch (`install_batch_size`, default 5): NVIDIA Driver + Reboot -> Docker CE -> NVIDIA Container Toolkit -> docker-compose
 #
-# Catatan fleet: host yang gagal dikeluarkan dari play berikutnya, host lain tetap
-# lanjut. Paralelisme diatur oleh `forks` di ansible.cfg.
+# Catatan: `serial` di Ansible hanya membaca literal atau `-e` (tidak membaca group_vars).
+# Jika >`install_max_fail_percentage` (default 30%) host dalam 1 batch gagal, sisa fleet dihentikan otomatis.
 # =====================================================================
 
 # --- Bootstrap Python ---
-- name: "[1/3] Bootstrap Python (untuk server fresh install)"
+- name: "[1/2] Bootstrap Python (untuk server fresh install)"
   hosts: visionaire_servers
   gather_facts: false
   become: true
@@ -38,28 +43,19 @@
         DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout={{ apt_lock_timeout }} install -y python3 python3-apt
       when: "'NOT_FOUND' in python3_check.stdout"
 
-# --- NVIDIA Driver + Reboot ---
-- name: "[2/3] Install NVIDIA Driver & Reboot"
+# --- NVIDIA Driver + Reboot + Docker Stack (per batch) ---
+- name: "[2/2] Install Dependencies (NVIDIA Driver + Reboot + Docker Stack)"
   hosts: visionaire_servers
   become: true
   gather_facts: true
+  serial: "{{ install_batch_size | default(5) }}"
+  max_fail_percentage: "{{ install_max_fail_percentage | default(30) }}"
   tags: [deps]
   module_defaults:
     ansible.builtin.apt:
       lock_timeout: "{{ apt_lock_timeout }}"
   roles:
     - nvidia_driver
-
-# --- Docker Stack ---
-- name: "[3/3] Install Docker Stack (docker-ce, nvidia-container-toolkit, docker-compose)"
-  hosts: visionaire_servers
-  become: true
-  gather_facts: true
-  tags: [deps]
-  module_defaults:
-    ansible.builtin.apt:
-      lock_timeout: "{{ apt_lock_timeout }}"
-  roles:
     - docker
     - nvidia_docker
     - docker_compose

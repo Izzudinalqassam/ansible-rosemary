@@ -153,7 +153,7 @@ File: `inventory/group_vars/all.yml`
 | `apt_lock_timeout` | Batas tunggu lock `apt`/`dpkg` (detik) | `600` |
 | `download_retries` | Jumlah retry download/apt saat error jaringan | `5` |
 | `nvidia_driver_version` | Pin versi driver NVIDIA untuk fleet (kosong = auto) | `""` |
-| `nvidia_driver_flavor` | Varian kernel module (`auto` / `open` / `proprietary`) | `"auto"` |
+| `nvidia_driver_flavor` | Varian kernel module (`auto` = `-open` hanya jika GPU mendukung seperti Turing+, Pascal/Tesla P4 otomatis proprietary / `open` / `proprietary`) | `"auto"` |
 | `nvidia_hold_packages` | Auto `apt-mark hold` + blacklist `unattended-upgrades` paket NVIDIA | `true` |
 | `verify_enforce_nvidia_hold` | Otomatis terapkan hold NVIDIA saat `verify-dependencies.yml` jika `nvidia-smi` OK | `true` |
 | `verify_reboot_on_nvml_mismatch` | Otomatis reboot saat `verify-dependencies.yml` jika `nvidia-smi` error `NVML: Driver/library version mismatch` | `true` |
@@ -312,8 +312,14 @@ Status  : ✅ Sudah benar, tidak ada perubahan
 **Command:**
 
 ```bash
-# Semua server
+# Semua server (default batch 5 server per gelombang)
 ansible-playbook playbooks/install-dependencies.yml
+
+# Ubah ukuran batch per gelombang (mis. 10 server sekali jalan)
+ansible-playbook playbooks/install-dependencies.yml -e "install_batch_size=10"
+
+# Progressive canary (2 server dulu -> 5 -> 10 per gelombang)
+ansible-playbook playbooks/install-dependencies.yml -e '{"install_batch_size":[2,5,10]}'
 
 # Server tertentu saja
 ansible-playbook playbooks/install-dependencies.yml --limit 192.168.100.1
@@ -328,10 +334,20 @@ ansible-playbook playbooks/install-dependencies.yml --limit @retry/install-depen
 ansible-playbook playbooks/install-dependencies.yml --check --diff
 ```
 
+**Panduan ukuran batch (`install_batch_size`) untuk multi-server:**
+- Playbook berjalan **per batch (`serial`)**: setiap gelombang menyelesaikan Driver + Reboot + Docker + NVIDIA Toolkit + docker-compose sebelum lanjut ke gelombang berikutnya. Jika >30% host dalam 1 batch gagal (`install_max_fail_percentage`), rollout otomatis berhenti.
+
+| Total Server Target | Rekomendasi `install_batch_size` | Catatan |
+|---------------------|----------------------------------|---------|
+| 1–5 server (canary) | `2` atau default (`5`) | Aman dipantau langsung |
+| 10–15 server | `5` (3 gelombang @ 5 server) | Seimbang antara cepat & aman kalau ada reboot |
+| 20–30 server | `5` atau progressive `[2,5,10]` | Canary 2 dulu, lalu gelombang 5–10 |
+| 50–100 server | `10`–`15` atau `[2,5,10,15]` | Set `docker_smoke_test: false` jika di belakang 1 IP NAT |
+
 **Tips rollout 100 server:**
-- Uji canary di 1–5 server terlebih dahulu (`--limit`) sebelum menjalankan ke seluruh fleet.
+- Uji canary di 1–5 server terlebih dahulu (`--limit` atau progressive `[2,5,10]`) sebelum menjalankan ke seluruh fleet.
 - Set `docker_smoke_test: false` di `group_vars/all.yml` jika 100 server berada di belakang 1 IP NAT untuk menghindari rate limit Docker Hub.
-- Isi `nvidia_driver_version` (misal `"550"`) jika ingin semua server GPU memakai versi driver yang seragam.
+- Isi `nvidia_driver_version` (misal `"550"`) jika ingin semua server GPU memakai versi driver yang seragam; pada `nvidia_driver_flavor: "auto"`, GPU Turing+ otomatis memakai `-open` dan GPU Pascal/lama (seperti Tesla P4) otomatis memakai proprietary.
 
 **Output yang diharapkan:**
 - NVIDIA driver terinstall + di-hold (`apt-mark hold` + blacklist `unattended-upgrades`) — atau otomatis di-skip di Mini PC / Intel NUC (CPU-only)

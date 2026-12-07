@@ -15,7 +15,9 @@
 # Versi: pakai var nvidia_driver_version kalau diisi (seragam untuk fleet),
 #        kalau kosong pakai rekomendasi `ubuntu-drivers devices`.
 # Varian: nvidia_driver_flavor = auto | open | proprietary
-#   GPU Ada Lovelace (RTX 40xx, L40), Hopper (H100), Blackwell WAJIB -open.
+#   Mode auto hanya memilih -open jika `ubuntu-drivers devices` menyatakan GPU mendukung
+#   modul -open (Turing+: T4, RTX 20/30/40/50xx, A10/A100, L4/L40, H100) DAN paketnya
+#   tersedia di apt. GPU Pascal/lama (mis. Tesla P4, GTX 10xx) otomatis pakai proprietary.
 # =====================================================================
 
 - name: Driver NVIDIA (hanya server dengan GPU)
@@ -75,23 +77,23 @@
     - name: Install driver NVIDIA baru
       when: nvidia_needs_install | bool
       block:
-        - name: Ambil versi driver recommended dari ubuntu-drivers
-          ansible.builtin.shell: |
-            ubuntu-drivers devices 2>/dev/null \
-              | grep 'recommended' \
-              | grep -oP 'nvidia-driver-\K[0-9]+' \
-              | head -1
-          register: recommended_version
+        - name: Deteksi daftar driver kompatibel dari ubuntu-drivers
+          ansible.builtin.shell: "ubuntu-drivers devices 2>/dev/null || true"
+          register: ubuntu_drivers_devices
           changed_when: false
           check_mode: false
-          when: (nvidia_driver_version | default('') | string | trim) == ''
 
-        - name: Tentukan versi driver target
+        - name: Tentukan versi driver target & dukungan modul -open
+          ansible.builtin.set_fact:
+            recommended_line: "{{ ubuntu_drivers_devices.stdout_lines | default([]) | select('search', 'recommended') | list | first | default('') }}"
+            gpu_supports_open: "{{ (ubuntu_drivers_devices.stdout | default('')) is search('nvidia-driver-[0-9]+-open([^a-zA-Z0-9-]|$)') }}"
+
+        - name: Set versi driver target
           ansible.builtin.set_fact:
             nvidia_target_version: >-
               {{ (nvidia_driver_version | string | trim)
                  if (nvidia_driver_version | default('') | string | trim) != ''
-                 else (recommended_version.stdout | default('') | trim) }}
+                 else ((recommended_line | regex_search('nvidia-driver-[0-9]+') | default('', true)) | replace('nvidia-driver-', '')) }}
 
         - name: STOP host ini — versi driver tidak bisa ditentukan
           ansible.builtin.fail:
@@ -118,7 +120,9 @@
             nvidia_driver_package: >-
               nvidia-driver-{{ nvidia_target_version }}{{
                 '-open' if (nvidia_driver_flavor == 'open'
-                            or (nvidia_driver_flavor == 'auto' and open_pkg_available.stdout | trim == 'yes'))
+                            or (nvidia_driver_flavor == 'auto'
+                                and (gpu_supports_open | bool)
+                                and (open_pkg_available.stdout | trim == 'yes')))
                 else ''
               }}
 
@@ -126,7 +130,7 @@
           ansible.builtin.debug:
             msg: >-
               Install: {{ nvidia_driver_package }}
-              {{ '(open kernel module)' if nvidia_driver_package is search('-open$') else '(proprietary/closed module)' }}
+              {{ '(open kernel module — GPU mendukung -open)' if nvidia_driver_package is search('-open$') else ('(proprietary/closed module — GPU tidak memakai -open)' if not (gpu_supports_open | bool) else '(proprietary/closed module)') }}
 
         - name: Install NVIDIA driver
           ansible.builtin.apt:

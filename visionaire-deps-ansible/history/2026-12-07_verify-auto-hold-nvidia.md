@@ -86,3 +86,33 @@ ansible-playbook playbooks/verify-dependencies.yml --limit 192.168.103.88
 - `--list-tasks` memastikan `Verifikasi: Docker data-root aktif` berjalan sebelum `Verifikasi: Docker service aktif`.
 - Uji bash `dpkg-query` (`hold ok installed`, `install ok installed`, `deinstall ok config-files`) lulus (`DPKG_HOLD_AWK_OK`).
 - `git diff --check` bersih.
+
+---
+
+# Tambahan: Auto-Detect `-open` vs Proprietary Sesuai GPU & Batch Rollout (`serial`)
+
+## Tujuan
+Menghindari salah instalasi `-open` pada GPU Pascal (mis. Tesla P4) dalam fleet campuran dan menerapkan rollout bertahap per batch di `install-dependencies.yml` agar aman untuk 15–100 server.
+
+## Perubahan
+- `roles/nvidia_driver/tasks/main.yml`:
+  - Jalankan `ubuntu-drivers devices` dan cek apakah GPU mendukung modul `-open` (`gpu_supports_open`, backslash-free regex `nvidia-driver-[0-9]+-open([^a-zA-Z0-9-]|$)`).
+  - Pada `nvidia_driver_flavor: "auto"`, hanya pilih `-open` jika `gpu_supports_open` true DAN paket tersedia di apt.
+- `playbooks/install-dependencies.yml`:
+  - Gabungkan Play 2 (`nvidia_driver`) dan Play 3 (`docker`, `nvidia_docker`, `docker_compose`) menjadi 1 Play `[2/2]` dengan `serial: "{{ install_batch_size | default(5) }}"` dan `max_fail_percentage: "{{ install_max_fail_percentage | default(30) }}"`.
+- `README.md`: dokumentasikan panduan ukuran batch (15 / 20 / 100 server), progressive canary `[2,5,10]`, dan perilaku `nvidia_driver_flavor: "auto"`.
+
+## Command penting
+```bash
+# Default 5 server per batch:
+ansible-playbook playbooks/install-dependencies.yml
+# Custom ukuran batch / progressive canary:
+ansible-playbook playbooks/install-dependencies.yml -e "install_batch_size=10"
+ansible-playbook playbooks/install-dependencies.yml -e '{"install_batch_size":[2,5,10]}'
+```
+
+## Verifikasi
+- `--syntax-check` lulus untuk `install-dependencies.yml`, `verify-dependencies.yml`, `full-deploy.yml`, dan `site.yml`.
+- `--list-tasks` pada `install-dependencies.yml` dan `site.yml --tags deps` terverifikasi rapi.
+- Simulasi `ansible-playbook` untuk 4 skenario (`tesla_p4_auto`, `rtx4090_auto`, `t4_pin550_auto`, `tesla_p4_pin550_auto`) seluruhnya PASS.
+- `git diff --check` bersih.

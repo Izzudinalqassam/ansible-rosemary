@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-07 13:25 — Batch rollout (`serial`) & auto-detect `-open` vs proprietary sesuai GPU
+- **Status:** done
+- **Diubah:** `roles/nvidia_driver/tasks/main.yml`, `playbooks/install-dependencies.yml`, `README.md` — deteksi dukungan `-open` berbasis `ubuntu-drivers devices` (`gpu_supports_open`) agar GPU Pascal/Tesla P4 otomatis dapat proprietary sementara GPU Turing+ dapat `-open`; gabungkan play install menjadi batch rollout `serial: "{{ install_batch_size | default(5) }}"` + `max_fail_percentage: "{{ install_max_fail_percentage | default(30) }}"`.
+- **Blocker:** none
+- **Last State / Next Step:** Semua playbook lulus `--syntax-check`, `--list-tasks` sesuai, 4 skenario pemilihan driver (`tesla_p4_auto`, `rtx4090_auto`, `t4_pin550_auto`, `tesla_p4_pin550_auto`) terverifikasi di `ansible-playbook`, dan `git diff --check` bersih. Siap dipakai untuk rollout bertahap 15–100 server.
+
 ## 2026-12-07 13:02 — Fix false-negative dpkg-query hold & Docker service race pasca-reboot
 - **Status:** done
 - **Diubah:** `roles/verify_deps/tasks/main.yml`, `roles/nvidia_hold/tasks/main.yml`, `roles/nvidia_driver/tasks/main.yml` — perbaiki filter `dpkg-query` agar menerima status `hold ok installed` selain `install ok installed`, pindahkan `Verifikasi: Docker data-root aktif` sebelum `Docker service aktif`, dan tambah `until/retries/delay` (maks 120s) pada `systemctl is-active docker` pasca-reboot.
