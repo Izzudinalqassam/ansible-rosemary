@@ -1,0 +1,629 @@
+#!/usr/bin/env python3
+"""
+Tujuan: Mengumpulkan spesifikasi hardware & OS server secara detail dalam format JSON (read-only).
+Caller: roles/collect_spec/tasks/main.yml (via ansible.builtin.script).
+Dependensi: Python 3 stdlib; opsional CLI sistem (dmidecode, lscpu, lsblk, df, lspci, nvidia-smi, ip, systemd-detect-virt).
+Main Functions: collect_system, collect_cpu, collect_memory, collect_storage, collect_gpu, collect_network, main.
+Side Effects: None (read-only).
+"""
+
+import json
+import os
+import platform
+import re
+import shlex
+import socket
+import subprocess
+from collections import Counter
+
+PLACEHOLDER_STRINGS = {
+    "",
+    "none",
+    "unknown",
+    "n/a",
+    "na",
+    "not specified",
+    "to be filled by o.e.m.",
+    "default string",
+    "system manufacturer",
+    "system product name",
+    "system serial number",
+    "base board serial number",
+    "chassis serial number",
+    "no module installed",
+    "[unknown]",
+}
+
+
+def run_cmd(cmd, timeout=15):
+    """Jalankan command secara aman; kembalikan (rc, stdout, stderr)."""
+    try:
+        p = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+        )
+        return p.returncode, p.stdout.strip(), p.stderr.strip()
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+        return 127, "", str(exc)
+
+
+def clean_val(val, fallback=""):
+    if val is None:
+        return fallback
+    s = str(val).strip()
+    if s.lower() in PLACEHOLDER_STRINGS or re.fullmatch(r"0+", s):
+        return fallback
+    return s
+
+
+def read_sysfs(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def parse_dmidecode_sections(text):
+    """Parse output dmidecode menjadi list dict per handle section."""
+    sections = []
+    cur = None
+    in_header = False
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip()
+        if line.startswith("Handle "):
+            if cur:
+                sections.append(cur)
+            cur = {"_title": "", "fields": {}}
+            in_header = True
+            continue
+        if cur is None:
+            continue
+        if in_header and line.strip():
+            cur["_title"] = line.strip()
+            in_header = False
+            continue
+        m = re.match(r"^\t([^:]+):\s*(.*)$", line)
+        if m:
+            k, v = m.group(1).strip(), m.group(2).strip()
+            cur["fields"][k] = v
+    if cur:
+        sections.append(cur)
+    return sections
+
+
+def collect_system(warnings):
+    hostname = socket.gethostname()
+    fqdn = socket.getfqdn()
+    kernel = platform.release()
+
+    os_pretty = platform.platform()
+    os_rel = read_sysfs("/etc/os-release")
+    for line in os_rel.splitlines():
+        if line.startswith("PRETTY_NAME="):
+            os_pretty = line.split("=", 1)[1].strip().strip('"')
+            break
+
+    uptime_human = "-"
+    uptime_raw = read_sysfs("/proc/uptime")
+    if uptime_raw:
+        try:
+            secs = int(float(uptime_raw.split()[0]))
+            days, rem = divmod(secs, 86400)
+            hours, rem = divmod(rem, 3600)
+            mins, _ = divmod(rem, 60)
+            uptime_human = f"{days}d {hours}h {mins}m"
+        except ValueError:
+            pass
+
+    rc_v, virt_out, _ = run_cmd(["systemd-detect-virt"])
+    virtualization = virt_out.strip() if rc_v == 0 and virt_out.strip() != "none" else "none"
+
+    manufacturer = clean_val(read_sysfs("/sys/class/dmi/id/sys_vendor"))
+    product_name = clean_val(read_sysfs("/sys/class/dmi/id/product_name"))
+    serial_number = clean_val(read_sysfs("/sys/class/dmi/id/product_serial"))
+    system_uuid = clean_val(read_sysfs("/sys/class/dmi/id/product_uuid"))
+    asset_tag = clean_val(read_sysfs("/sys/class/dmi/id/chassis_asset_tag"))
+    chassis_type = ""
+
+    baseboard_vendor = clean_val(read_sysfs("/sys/class/dmi/id/board_vendor"))
+    baseboard_product = clean_val(read_sysfs("/sys/class/dmi/id/board_name"))
+    baseboard_serial = clean_val(read_sysfs("/sys/class/dmi/id/board_serial"))
+
+    bios_vendor = clean_val(read_sysfs("/sys/class/dmi/id/bios_vendor"))
+    bios_version = clean_val(read_sysfs("/sys/class/dmi/id/bios_version"))
+    bios_date = clean_val(read_sysfs("/sys/class/dmi/id/bios_date"))
+
+    rc_dmi, dmi_out, dmi_err = run_cmd(["dmidecode", "-t", "system,baseboard,chassis,bios"])
+    if rc_dmi == 0 and dmi_out:
+        for sec in parse_dmidecode_sections(dmi_out):
+            title = sec["_title"]
+            f = sec["fields"]
+            if title == "System Information":
+                manufacturer = manufacturer or clean_val(f.get("Manufacturer"))
+                product_name = product_name or clean_val(f.get("Product Name"))
+                serial_number = serial_number or clean_val(f.get("Serial Number"))
+                system_uuid = system_uuid or clean_val(f.get("UUID"))
+            elif title == "Base Board Information":
+                baseboard_vendor = baseboard_vendor or clean_val(f.get("Manufacturer"))
+                baseboard_product = baseboard_product or clean_val(f.get("Product Name"))
+                baseboard_serial = baseboard_serial or clean_val(f.get("Serial Number"))
+            elif title == "Chassis Information":
+                chassis_type = clean_val(f.get("Type"))
+                asset_tag = asset_tag or clean_val(f.get("Asset Tag"))
+            elif title == "BIOS Information":
+                bios_vendor = bios_vendor or clean_val(f.get("Vendor"))
+                bios_version = bios_version or clean_val(f.get("Version"))
+                bios_date = bios_date or clean_val(f.get("Release Date"))
+    elif rc_dmi == 127:
+        warnings.append("dmidecode tidak terinstall (serial/RAM slot menggunakan fallback sysfs)")
+    elif dmi_err:
+        warnings.append(f"dmidecode gagal ({dmi_err.splitlines()[0]})")
+
+    combined_id = f"{manufacturer} {product_name} {baseboard_vendor} {baseboard_product} {chassis_type}".lower()
+    if virtualization != "none":
+        form_factor = f"Virtual Machine ({virtualization})"
+    elif any(k in combined_id for k in ("nuc", "mini pc", "minipc", "beelink", "minisforum", "brix", "optiplex micro", "thinkcentre tiny", "prodesk mini")):
+        form_factor = "Intel NUC / Mini PC"
+    else:
+        form_factor = "Bare-Metal Server"
+
+    return {
+        "hostname": hostname,
+        "fqdn": fqdn,
+        "os_pretty": os_pretty,
+        "kernel": kernel,
+        "uptime_human": uptime_human,
+        "virtualization": virtualization,
+        "form_factor": form_factor,
+        "manufacturer": manufacturer or "-",
+        "product_name": product_name or "-",
+        "serial_number": serial_number or "-",
+        "system_uuid": system_uuid or "-",
+        "chassis_type": chassis_type or "-",
+        "asset_tag": asset_tag or "-",
+        "baseboard_vendor": baseboard_vendor or "-",
+        "baseboard_product": baseboard_product or "-",
+        "baseboard_serial": baseboard_serial or "-",
+        "bios_vendor": bios_vendor or "-",
+        "bios_version": bios_version or "-",
+        "bios_date": bios_date or "-",
+    }
+
+
+def collect_cpu(warnings):
+    model = ""
+    vendor = ""
+    arch = platform.machine()
+    sockets = 1
+    physical_cores = 0
+    logical_threads = os.cpu_count() or 0
+    max_mhz = ""
+
+    rc, out, _ = run_cmd(["lscpu", "-J"])
+    if rc == 0 and out:
+        try:
+            data = json.loads(out)
+            kv = {item.get("field", "").rstrip(":"): item.get("data", "") for item in data.get("lscpu", [])}
+            model = clean_val(kv.get("Model name"))
+            vendor = clean_val(kv.get("Vendor ID"))
+            arch = clean_val(kv.get("Architecture"), arch)
+            sockets = int(kv.get("Socket(s)", "1") or 1)
+            cores_per_socket = int(kv.get("Core(s) per socket", "0") or 0)
+            physical_cores = sockets * cores_per_socket
+            logical_threads = int(kv.get("CPU(s)", str(logical_threads)) or logical_threads)
+            max_mhz = clean_val(kv.get("CPU max MHz")) or clean_val(kv.get("CPU MHz"))
+        except (ValueError, KeyError, TypeError):
+            pass
+
+    if not model or physical_cores == 0:
+        cpuinfo = read_sysfs("/proc/cpuinfo")
+        phys_ids = set()
+        core_pairs = set()
+        cur_phys = "0"
+        for line in cpuinfo.splitlines():
+            if ":" not in line:
+                continue
+            k, v = [x.strip() for x in line.split(":", 1)]
+            if k == "model name" and not model:
+                model = v
+            elif k == "vendor_id" and not vendor:
+                vendor = v
+            elif k == "physical id":
+                cur_phys = v
+                phys_ids.add(v)
+            elif k == "core id":
+                core_pairs.add((cur_phys, v))
+            elif k == "cpu MHz" and not max_mhz:
+                max_mhz = v
+        if phys_ids:
+            sockets = len(phys_ids)
+        if core_pairs and physical_cores == 0:
+            physical_cores = len(core_pairs)
+        elif physical_cores == 0:
+            physical_cores = logical_threads
+
+    return {
+        "model": re.sub(r"\s+", " ", model or "-"),
+        "vendor": vendor or "-",
+        "architecture": arch or "-",
+        "sockets": sockets,
+        "physical_cores": physical_cores,
+        "logical_threads": logical_threads,
+        "max_mhz": max_mhz or "-",
+    }
+
+
+def parse_ram_size_gb(raw_size):
+    m = re.match(r"^\s*([0-9]+)\s*(MB|GB|TB)\s*$", raw_size or "", re.IGNORECASE)
+    if not m:
+        return 0.0
+    val = float(m.group(1))
+    unit = m.group(2).upper()
+    if unit == "MB":
+        return round(val / 1024.0, 2)
+    if unit == "TB":
+        return round(val * 1024.0, 2)
+    return round(val, 2)
+
+
+def collect_memory(warnings):
+    total_gb = 0.0
+    meminfo = read_sysfs("/proc/meminfo")
+    for line in meminfo.splitlines():
+        if line.startswith("MemTotal:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                total_gb = round(int(parts[1]) / (1024.0 * 1024.0), 1)
+            break
+
+    slots_total = 0
+    modules = []
+    rc, dmi_out, _ = run_cmd(["dmidecode", "-t", "memory"])
+    if rc == 0 and dmi_out:
+        for sec in parse_dmidecode_sections(dmi_out):
+            if sec["_title"] == "Physical Memory Array":
+                num_dev = sec["fields"].get("Number Of Devices", "")
+                if num_dev.isdigit():
+                    slots_total += int(num_dev)
+            elif sec["_title"] == "Memory Device":
+                f = sec["fields"]
+                size_str = f.get("Size", "")
+                size_gb = parse_ram_size_gb(size_str)
+                if size_gb <= 0:
+                    continue
+                speed = clean_val(f.get("Configured Memory Speed")) or clean_val(f.get("Speed")) or "-"
+                modules.append({
+                    "locator": clean_val(f.get("Locator"), "-"),
+                    "size_gb": int(size_gb) if size_gb.is_integer() else size_gb,
+                    "type": clean_val(f.get("Type"), "-"),
+                    "speed": speed,
+                    "manufacturer": clean_val(f.get("Manufacturer"), "Unknown"),
+                    "part_number": clean_val(f.get("Part Number"), "-"),
+                    "serial_number": clean_val(f.get("Serial Number"), "-"),
+                })
+        if slots_total == 0:
+            slots_total = sum(1 for sec in parse_dmidecode_sections(dmi_out) if sec["_title"] == "Memory Device")
+
+    slots_used = len(modules)
+    slots_free = max(slots_total - slots_used, 0) if slots_total > 0 else 0
+
+    if modules:
+        grouped = Counter(
+            f"{m['size_gb']}GB {m['manufacturer']} {m['type']} {m['speed']}".strip()
+            for m in modules
+        )
+        brands_summary = ", ".join(f"{cnt}x {desc}" for desc, cnt in grouped.items())
+    else:
+        brands_summary = f"{total_gb} GB (detail DIMM butuh dmidecode + root)"
+
+    return {
+        "total_gb": total_gb,
+        "slots_total": slots_total,
+        "slots_used": slots_used,
+        "slots_free": slots_free,
+        "modules": modules,
+        "brands_summary": brands_summary,
+    }
+
+
+def collect_storage(warnings):
+    disks = []
+    rc, out, _ = run_cmd(["lsblk", "-J", "-b", "-d", "-o", "NAME,TYPE,SIZE,MODEL,VENDOR,SERIAL,ROTA,TRAN"])
+    if rc == 0 and out:
+        try:
+            data = json.loads(out)
+            for dev in data.get("blockdevices", []):
+                if dev.get("type") != "disk":
+                    continue
+                name = dev.get("name", "")
+                if name.startswith(("loop", "ram", "zram", "sr")):
+                    continue
+                size_bytes = int(dev.get("size") or 0)
+                size_gb = round(size_bytes / (1000 ** 3), 1)
+                tran = clean_val(dev.get("tran"), "").lower()
+                rota = str(dev.get("rota")).lower()
+                if tran == "nvme" or name.startswith("nvme"):
+                    media_type = "NVMe"
+                elif rota in ("0", "false"):
+                    media_type = "SSD"
+                else:
+                    media_type = "HDD"
+                disks.append({
+                    "name": name,
+                    "media_type": media_type,
+                    "transport": tran.upper() if tran else ("NVME" if name.startswith("nvme") else "-"),
+                    "vendor": clean_val(dev.get("vendor"), "-"),
+                    "model": clean_val(dev.get("model"), "-"),
+                    "serial": clean_val(dev.get("serial"), "-"),
+                    "size_gb": size_gb,
+                })
+        except (ValueError, TypeError):
+            pass
+
+    if not disks:
+        try:
+            for name in sorted(os.listdir("/sys/block")):
+                if name.startswith(("loop", "ram", "zram", "sr", "dm-")):
+                    continue
+                sectors = read_sysfs(f"/sys/block/{name}/size")
+                if not sectors.isdigit() or int(sectors) == 0:
+                    continue
+                size_gb = round((int(sectors) * 512) / (1000 ** 3), 1)
+                rota = read_sysfs(f"/sys/block/{name}/queue/rotational")
+                media_type = "NVMe" if name.startswith("nvme") else ("SSD" if rota == "0" else "HDD")
+                disks.append({
+                    "name": name,
+                    "media_type": media_type,
+                    "transport": "NVME" if name.startswith("nvme") else "-",
+                    "vendor": clean_val(read_sysfs(f"/sys/block/{name}/device/vendor"), "-"),
+                    "model": clean_val(read_sysfs(f"/sys/block/{name}/device/model"), "-"),
+                    "serial": clean_val(read_sysfs(f"/sys/block/{name}/device/serial"), "-"),
+                    "size_gb": size_gb,
+                })
+        except OSError:
+            pass
+
+    mounts = []
+    rc_df, df_out, _ = run_cmd(["df", "-PT", "-B1"])
+    excluded_fs = {"tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "devpts", "efivarfs", "cgroup", "cgroup2"}
+    if rc_df == 0 and df_out:
+        for line in df_out.splitlines()[1:]:
+            parts = line.split()
+            if len(parts) < 7:
+                continue
+            fs_dev, fstype, blocks, used, avail, pct, mnt = parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], " ".join(parts[6:])
+            if fstype in excluded_fs or not fs_dev.startswith("/dev/"):
+                continue
+            try:
+                size_gb = round(int(blocks) / (1024 ** 3), 1)
+                used_gb = round(int(used) / (1024 ** 3), 1)
+                avail_gb = round(int(avail) / (1024 ** 3), 1)
+            except ValueError:
+                continue
+            mounts.append({
+                "device": fs_dev,
+                "fstype": fstype,
+                "mountpoint": mnt,
+                "size_gb": size_gb,
+                "used_gb": used_gb,
+                "avail_gb": avail_gb,
+                "use_pct": pct,
+            })
+
+    total_disk_gb = round(sum(d["size_gb"] for d in disks), 1)
+    disks_summary = ", ".join(
+        f"{d['name']} ({d['media_type']} {d['size_gb']}GB {d['model']})".strip()
+        for d in disks
+    ) or "-"
+    mounts_summary = ", ".join(
+        f"{m['mountpoint']}: {m['avail_gb']}/{m['size_gb']}GB free ({m['use_pct']})"
+        for m in mounts if m["mountpoint"] in ("/", "/data", "/home") or m["size_gb"] >= 20
+    ) or ", ".join(f"{m['mountpoint']}: {m['size_gb']}GB" for m in mounts) or "-"
+
+    return {
+        "total_disk_gb": total_disk_gb,
+        "disks": disks,
+        "mounts": mounts,
+        "disks_summary": disks_summary,
+        "mounts_summary": mounts_summary,
+    }
+
+
+def vendor_from_id(vid):
+    return {
+        "10de": "NVIDIA",
+        "8086": "Intel",
+        "1002": "AMD",
+        "1a03": "ASPEED (BMC/Onboard)",
+        "102b": "Matrox (BMC/Onboard)",
+        "15ad": "VMware",
+        "1234": "QEMU/Bochs",
+        "1af4": "Red Hat/Virtio",
+    }.get(vid.lower(), f"Vendor-{vid}")
+
+
+def collect_gpu(warnings):
+    nvidia_smi_map = {}
+    nvidia_driver_version = "-"
+    cuda_version = "-"
+
+    rc_smi, smi_out, _ = run_cmd([
+        "nvidia-smi",
+        "--query-gpu=index,name,memory.total,driver_version,serial,uuid,pci.bus_id",
+        "--format=csv,noheader,nounits",
+    ])
+    if rc_smi == 0 and smi_out:
+        for line in smi_out.splitlines():
+            cols = [c.strip() for c in line.split(",")]
+            if len(cols) >= 7:
+                pci_norm = cols[6].lower()
+                if len(pci_norm) > 12 and pci_norm.startswith("00000000:"):
+                    pci_norm = pci_norm[4:]
+                nvidia_driver_version = cols[3] or nvidia_driver_version
+                nvidia_smi_map[pci_norm] = {
+                    "vendor": "NVIDIA",
+                    "model": cols[1],
+                    "vram_mb": int(float(cols[2])) if cols[2].replace(".", "", 1).isdigit() else 0,
+                    "driver_version": cols[3],
+                    "serial": clean_val(cols[4], "-"),
+                    "uuid": cols[5],
+                    "pci_bus_id": pci_norm,
+                    "kind": "Discrete GPU",
+                }
+        _, smi_full, _ = run_cmd(["nvidia-smi"])
+        m_cuda = re.search(r"CUDA Version:\s*([0-9.]+)", smi_full or "")
+        if m_cuda:
+            cuda_version = m_cuda.group(1)
+
+    devices = []
+    rc_lspci, lspci_out, _ = run_cmd(["lspci", "-mm", "-nn"])
+    if rc_lspci == 0 and lspci_out:
+        for line in lspci_out.splitlines():
+            try:
+                toks = shlex.split(line)
+            except ValueError:
+                continue
+            if len(toks) < 4:
+                continue
+            slot, cls_field, ven_field, dev_field = toks[0], toks[1], toks[2], toks[3]
+            if not any(k in cls_field.lower() for k in ("vga", "3d", "display")):
+                continue
+            pci_id = slot if len(slot.split(":")) == 3 else f"0000:{slot}"
+            pci_id = pci_id.lower()
+            m_vid = re.search(r"\[([0-9a-fA-F]{4})\]$", ven_field)
+            vid = m_vid.group(1).lower() if m_vid else ""
+            ven_name = vendor_from_id(vid) if vid else re.sub(r"\s*\[[0-9a-fA-F]{4}\]$", "", ven_field)
+            dev_name = re.sub(r"\s*\[[0-9a-fA-F]{4}\]$", "", dev_field)
+
+            if pci_id in nvidia_smi_map:
+                devices.append(nvidia_smi_map[pci_id])
+            else:
+                if vid in ("1a03", "102b", "15ad", "1234", "1af4"):
+                    kind = "BMC / Virtual VGA"
+                elif vid == "8086":
+                    kind = "Integrated GPU"
+                else:
+                    kind = "Discrete GPU"
+                devices.append({
+                    "vendor": ven_name,
+                    "model": dev_name,
+                    "vram_mb": 0,
+                    "driver_version": nvidia_driver_version if vid == "10de" else "-",
+                    "serial": "-",
+                    "uuid": "-",
+                    "pci_bus_id": pci_id,
+                    "kind": kind,
+                })
+    else:
+        if rc_lspci == 127:
+            warnings.append("lspci tidak terinstall (deteksi GPU memakai fallback sysfs/nvidia-smi)")
+        seen_pci = set()
+        try:
+            for d in sorted(os.listdir("/sys/bus/pci/devices")):
+                p = f"/sys/bus/pci/devices/{d}"
+                cls = read_sysfs(f"{p}/class")
+                if not cls.startswith("0x03"):
+                    continue
+                pci_id = d.lower()
+                seen_pci.add(pci_id)
+                if pci_id in nvidia_smi_map:
+                    devices.append(nvidia_smi_map[pci_id])
+                else:
+                    vid = read_sysfs(f"{p}/vendor").replace("0x", "").lower()
+                    did = read_sysfs(f"{p}/device")
+                    kind = "BMC / Virtual VGA" if vid in ("1a03", "102b", "15ad", "1234", "1af4") else ("Integrated GPU" if vid == "8086" else "Discrete GPU")
+                    devices.append({
+                        "vendor": vendor_from_id(vid),
+                        "model": f"PCI Device {did}",
+                        "vram_mb": 0,
+                        "driver_version": "-",
+                        "serial": "-",
+                        "uuid": "-",
+                        "pci_bus_id": pci_id,
+                        "kind": kind,
+                    })
+        except OSError:
+            pass
+        for pci_id, info in nvidia_smi_map.items():
+            if pci_id not in seen_pci:
+                devices.append(info)
+
+    discrete = [d for d in devices if d["kind"] == "Discrete GPU"]
+    igpu = [d for d in devices if d["kind"] == "Integrated GPU"]
+    if discrete:
+        grouped = Counter(
+            f"{d['vendor']} {d['model']}" + (f" ({round(d['vram_mb'] / 1024)}GB)" if d["vram_mb"] else "")
+            for d in discrete
+        )
+        gpu_summary = ", ".join(f"{cnt}x {desc}" for desc, cnt in grouped.items())
+    elif igpu:
+        gpu_summary = ", ".join(f"{d['vendor']} {d['model']} (iGPU)" for d in igpu)
+    elif devices:
+        gpu_summary = ", ".join(f"{d['vendor']} {d['model']}" for d in devices)
+    else:
+        gpu_summary = "None"
+
+    return {
+        "devices": devices,
+        "discrete_count": len(discrete),
+        "nvidia_driver_version": nvidia_driver_version,
+        "cuda_version": cuda_version,
+        "gpu_summary": gpu_summary,
+    }
+
+
+def collect_network():
+    nics = []
+    rc, out, _ = run_cmd(["ip", "-j", "addr"])
+    if rc == 0 and out:
+        try:
+            ifaces = json.loads(out)
+            for iface in ifaces:
+                name = iface.get("ifname", "")
+                if not name or name == "lo" or name.startswith(("docker", "br-", "veth", "virbr", "tun", "tap")):
+                    continue
+                if not os.path.exists(f"/sys/class/net/{name}/device"):
+                    continue
+                ipv4s = [
+                    f"{a.get('local')}/{a.get('prefixlen')}"
+                    for a in iface.get("addr_info", [])
+                    if a.get("family") == "inet"
+                ]
+                speed = read_sysfs(f"/sys/class/net/{name}/speed")
+                nics.append({
+                    "name": name,
+                    "mac": iface.get("address", "-"),
+                    "ipv4": ipv4s,
+                    "state": iface.get("operstate", "-"),
+                    "speed_mbps": int(speed) if speed.isdigit() else None,
+                })
+        except (ValueError, TypeError):
+            pass
+
+    primary_ips = [ip for n in nics for ip in n["ipv4"]]
+    return {
+        "interfaces": nics,
+        "primary_ips": ", ".join(primary_ips) if primary_ips else "-",
+    }
+
+
+def main():
+    warnings = []
+    payload = {
+        "system": collect_system(warnings),
+        "cpu": collect_cpu(warnings),
+        "memory": collect_memory(warnings),
+        "storage": collect_storage(warnings),
+        "gpu": collect_gpu(warnings),
+        "network": collect_network(),
+        "warnings": warnings,
+    }
+    print(json.dumps(payload))
+
+
+if __name__ == "__main__":
+    main()

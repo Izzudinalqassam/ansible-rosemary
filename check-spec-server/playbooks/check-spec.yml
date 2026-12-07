@@ -1,0 +1,17 @@
+---
+# =====================================================================
+# Tujuan: Audit spesifikasi hardware & OS detail di seluruh server (read-only)
+# Prasyarat: Server Linux dengan Python3 dan akses SSH + sudo
+# Jalankan: ansible-playbook playbooks/check-spec.yml
+# Install tools yg kurang (dmidecode/pciutils): ansible-playbook playbooks/check-spec.yml -e "install_missing_tools=true"
+# Side Effects: Server target read-only; control node menulis 4 file report di reports/
+# =====================================================================
+
+- name: "Audit Spesifikasi Hardware & OS Server"
+  hosts: all_servers
+  become: true
+  gather_facts: false
+  tags: [spec]
+  roles:
+    - collect_spec
+    - export_report

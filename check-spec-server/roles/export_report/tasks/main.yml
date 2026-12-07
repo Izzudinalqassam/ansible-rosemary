@@ -1,0 +1,95 @@
+---
+# =====================================================================
+# Tujuan: Export laporan spesifikasi fleet ke 4 format (CSV, Markdown, HTML, JSON)
+# Caller: playbooks/check-spec.yml
+# Dependensi: role collect_spec (server_spec per host)
+# Main Functions: hitung agregasi fleet -> tulis CSV, MD, HTML, JSON di control node -> ringkasan
+# Side Effects: tulis 4 file di {{ spec_report_dir }}/
+# =====================================================================
+
+- name: Export laporan spesifikasi seluruh fleet (control node)
+  run_once: true
+  delegate_to: localhost
+  become: false
+  vars:
+    report_ts: "{{ now(fmt='%Y%m%d-%H%M%S') }}"
+  block:
+    - name: Buat folder reports
+      ansible.builtin.file:
+        path: "{{ spec_report_dir }}"
+        state: directory
+        mode: "0755"
+      check_mode: false
+
+    - name: Hitung agregasi spesifikasi fleet
+      ansible.builtin.set_fact:
+        spec_ok_hosts: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('server_spec', 'defined') | map(attribute='inventory_hostname') | list }}"
+        spec_unreachable_hosts: "{{ ansible_play_hosts_all | map('extract', hostvars) | rejectattr('server_spec', 'defined') | map(attribute='inventory_hostname') | list }}"
+        spec_ok_list: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('server_spec', 'defined') | map(attribute='server_spec') | list }}"
+
+    - name: Hitung total resource fleet
+      ansible.builtin.set_fact:
+        fleet_total_cores: "{{ spec_ok_list | map(attribute='cpu.physical_cores') | map('int') | sum }}"
+        fleet_total_threads: "{{ spec_ok_list | map(attribute='cpu.logical_threads') | map('int') | sum }}"
+        fleet_total_ram_gb: "{{ spec_ok_list | map(attribute='memory.total_gb') | map('float') | sum }}"
+        fleet_total_disk_gb: "{{ spec_ok_list | map(attribute='storage.total_disk_gb') | map('float') | sum }}"
+        fleet_total_gpus: "{{ spec_ok_list | map(attribute='gpu.discrete_count') | map('int') | sum }}"
+        fleet_gpu_hosts_count: "{{ spec_ok_list | selectattr('gpu.discrete_count', 'gt', 0) | list | length }}"
+        fleet_minipc_count: "{{ spec_ok_list | selectattr('system.form_factor', 'search', 'NUC|Mini PC') | list | length }}"
+        fleet_baremetal_count: "{{ spec_ok_list | selectattr('system.form_factor', 'equalto', 'Bare-Metal Server') | list | length }}"
+        csv_text: "{{ lookup('template', 'server-specs.csv.j2') }}"
+        spec_csv_file: "{{ spec_report_dir }}/server-specs-{{ report_ts }}.csv"
+        spec_md_file: "{{ spec_report_dir }}/server-specs-{{ report_ts }}.md"
+        spec_html_file: "{{ spec_report_dir }}/server-specs-{{ report_ts }}.html"
+        spec_json_file: "{{ spec_report_dir }}/server-specs-{{ report_ts }}.json"
+
+    - name: Tulis laporan CSV
+      ansible.builtin.copy:
+        dest: "{{ spec_csv_file }}"
+        content: "{{ csv_text }}"
+        mode: "0644"
+      check_mode: false
+
+    - name: Tulis laporan Markdown
+      ansible.builtin.template:
+        src: server-specs.md.j2
+        dest: "{{ spec_md_file }}"
+        mode: "0644"
+      check_mode: false
+
+    - name: Tulis laporan HTML interaktif
+      ansible.builtin.template:
+        src: server-specs.html.j2
+        dest: "{{ spec_html_file }}"
+        mode: "0644"
+      check_mode: false
+
+    - name: Tulis laporan JSON mentah
+      ansible.builtin.copy:
+        dest: "{{ spec_json_file }}"
+        mode: "0644"
+        content: |
+          {% set out = {'generated_at': report_ts, 'hosts': {}} %}
+          {% for h in ansible_play_hosts_all %}
+          {% set hv = hostvars[h] | default({}) %}
+          {% if hv.server_spec is defined %}
+          {% set _ = out['hosts'].update({h: {'status': 'OK', 'spec': hv.server_spec}}) %}
+          {% else %}
+          {% set _ = out['hosts'].update({h: {'status': 'UNREACHABLE'}}) %}
+          {% endif %}
+          {% endfor %}
+          {{ out | to_nice_json(indent=2) }}
+      check_mode: false
+
+    - name: Ringkasan hasil audit spesifikasi server
+      ansible.builtin.debug:
+        msg:
+          - "================= RINGKASAN AUDIT HARDWARE FLEET ================="
+          - "Total Server   : {{ ansible_play_hosts_all | length }} (OK: {{ spec_ok_hosts | length }}, Unreachable: {{ spec_unreachable_hosts | length }})"
+          - "Tipe           : Bare-Metal={{ fleet_baremetal_count }}, Intel NUC/Mini PC={{ fleet_minipc_count }}"
+          - "Total Resource : {{ fleet_total_cores }} Cores / {{ fleet_total_threads }} Threads | {{ fleet_total_ram_gb | round(1) }} GB RAM | {{ fleet_total_disk_gb | round(1) }} GB Disk | {{ fleet_total_gpus }} GPU"
+          - "Report CSV     : {{ spec_csv_file }}"
+          - "Report MD      : {{ spec_md_file }}"
+          - "Report HTML    : {{ spec_html_file }}"
+          - "Report JSON    : {{ spec_json_file }}"
+          - "=================================================================="

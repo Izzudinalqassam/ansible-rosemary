@@ -1,0 +1,44 @@
+---
+# =====================================================================
+# Tujuan: Jalankan script collector hardware detail di setiap server target (read-only)
+# Caller: playbooks/check-spec.yml
+# Dependensi: Python3 di target, files/collect_hw_spec.py
+# Main Functions: opsional install dmidecode/pciutils (default false) -> jalankan script -> set_fact server_spec
+# Side Effects: None (default read-only; apt install hanya jika install_missing_tools=true)
+# =====================================================================
+
+- name: Install dmidecode & pciutils jika diminta (install_missing_tools=true)
+  ansible.builtin.apt:
+    name:
+      - dmidecode
+      - pciutils
+    state: present
+    update_cache: yes
+    cache_valid_time: 3600
+  when: install_missing_tools | default(false) | bool
+
+- name: Kumpulkan detail spesifikasi hardware & OS (read-only)
+  ansible.builtin.script: collect_hw_spec.py
+  args:
+    executable: python3
+  register: hw_spec_raw
+  changed_when: false
+  check_mode: false
+
+- name: Parse hasil JSON spesifikasi server
+  ansible.builtin.set_fact:
+    server_spec: "{{ hw_spec_raw.stdout | from_json }}"
+
+- name: Tampilkan ringkasan spec {{ inventory_hostname }}
+  ansible.builtin.debug:
+    msg:
+      - "===================================================="
+      - "{{ server_spec.system.hostname }} ({{ inventory_hostname }}) — {{ server_spec.system.form_factor }}"
+      - "===================================================="
+      - "Model / Board  : {{ server_spec.system.manufacturer }} {{ server_spec.system.product_name }} ({{ server_spec.system.baseboard_product }})"
+      - "Serial Number  : {{ server_spec.system.serial_number }} | Board SN: {{ server_spec.system.baseboard_serial }}"
+      - "CPU            : {{ server_spec.cpu.model }} ({{ server_spec.cpu.physical_cores }}C / {{ server_spec.cpu.logical_threads }}T)"
+      - "RAM            : {{ server_spec.memory.total_gb }} GB ({{ server_spec.memory.slots_used }}/{{ server_spec.memory.slots_total }} slot) — {{ server_spec.memory.brands_summary }}"
+      - "Storage        : {{ server_spec.storage.total_disk_gb }} GB — {{ server_spec.storage.disks_summary }}"
+      - "GPU            : {{ server_spec.gpu.gpu_summary }}{{ ' | Driver ' ~ server_spec.gpu.nvidia_driver_version if server_spec.gpu.nvidia_driver_version != '-' else '' }}"
+      - "===================================================="

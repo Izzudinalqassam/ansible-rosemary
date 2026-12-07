@@ -1,0 +1,9 @@
+# =====================================================================
+# Contoh inventory/hosts.ini — salin tanpa .example lalu isi IP server
+# Bisa campur Bare-Metal Server, Intel NUC / Mini PC, maupun VM
+# =====================================================================
+
+[all_servers]
+# 192.168.100.1
+# 192.168.100.2
+# nuc-01 ansible_host=192.168.100.3

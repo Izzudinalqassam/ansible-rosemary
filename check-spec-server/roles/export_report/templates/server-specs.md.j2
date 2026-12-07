@@ -1,0 +1,102 @@
+{# =====================================================================
+   Tujuan: Laporan Detail Hardware Fleet (Markdown)
+   Caller: roles/export_report/tasks/main.yml
+   ===================================================================== #}
+# Server Hardware Specification Report
+
+- **Generated at:** `{{ report_ts }}`
+- **Total Hosts:** {{ ansible_play_hosts_all | length }} (`✅ OK: {{ spec_ok_hosts | length }}`, `⚠️ UNREACHABLE: {{ spec_unreachable_hosts | length }}`)
+- **Total Fleet Capacity:** `{{ fleet_total_cores }}` Physical Cores (`{{ fleet_total_threads }}` Threads) | `{{ fleet_total_ram_gb | round(1) }}` GB RAM | `{{ fleet_total_disk_gb | round(1) }}` GB Raw Disk | `{{ fleet_total_gpus }}` Discrete GPU
+
+---
+
+## Ringkasan Fleet
+
+| Host | Hostname | Tipe | Model | Serial Number | CPU (Cores/Threads) | RAM | Storage | GPU | Status |
+|---|---|---|---|---|---|---|---|---|---|
+{% for h in ansible_play_hosts_all %}
+{% set hv = hostvars[h] | default({}) %}
+{% if hv.server_spec is not defined %}
+| `{{ h }}` | `-` | `-` | `-` | `-` | `-` | `-` | `-` | `-` | UNREACHABLE |
+{% else %}
+{% set s = hv.server_spec %}
+| `{{ h }}` | `{{ s.system.hostname }}` | {{ s.system.form_factor }} | {{ s.system.manufacturer }} {{ s.system.product_name }} | `{{ s.system.serial_number }}` | {{ s.cpu.model }} ({{ s.cpu.physical_cores }}C/{{ s.cpu.logical_threads }}T) | {{ s.memory.total_gb }} GB ({{ s.memory.brands_summary }}) | {{ s.storage.total_disk_gb }} GB | {{ s.gpu.gpu_summary }} | OK |
+{% endif %}
+{% endfor %}
+
+---
+
+## Detail Per Server
+
+{% for h in ansible_play_hosts_all %}
+{% set hv = hostvars[h] | default({}) %}
+### {{ loop.index }}. {{ hv.server_spec.system.hostname if hv.server_spec is defined else h }} (`{{ h }}`)
+{% if hv.server_spec is not defined %}
+- **Status:** `UNREACHABLE` (gagal SSH / sudo saat audit)
+{% else %}
+{% set s = hv.server_spec %}
+
+#### System, Chassis & BIOS
+- **Form Factor:** {{ s.system.form_factor }}
+- **OS / Kernel / Uptime:** {{ s.system.os_pretty }} | `{{ s.system.kernel }}` | Uptime `{{ s.system.uptime_human }}`
+- **Manufacturer / Model:** {{ s.system.manufacturer }} — {{ s.system.product_name }} (`Chassis: {{ s.system.chassis_type }}`)
+- **Serial Number / UUID / Asset Tag:** `{{ s.system.serial_number }}` | `{{ s.system.system_uuid }}` | `{{ s.system.asset_tag }}`
+- **Motherboard:** {{ s.system.baseboard_vendor }} {{ s.system.baseboard_product }} (Board SN: `{{ s.system.baseboard_serial }}`)
+- **BIOS:** {{ s.system.bios_vendor }} `{{ s.system.bios_version }}` ({{ s.system.bios_date }})
+
+#### CPU
+- **Model:** {{ s.cpu.model }} (`{{ s.cpu.architecture }}`)
+- **Sockets / Cores / Threads:** {{ s.cpu.sockets }} Socket | {{ s.cpu.physical_cores }} Physical Cores | {{ s.cpu.logical_threads }} Threads (Max MHz: {{ s.cpu.max_mhz }})
+
+#### RAM — Total {{ s.memory.total_gb }} GB ({{ s.memory.slots_used }}/{{ s.memory.slots_total }} Slot Terpakai)
+{% if s.memory.modules | length > 0 %}
+| Slot | Size (GB) | Type | Speed | Manufacturer | Part Number | Serial |
+|---|---|---|---|---|---|---|
+{% for m in s.memory.modules %}
+| `{{ m.locator }}` | {{ m.size_gb }} | {{ m.type }} | {{ m.speed }} | {{ m.manufacturer }} | `{{ m.part_number }}` | `{{ m.serial_number }}` |
+{% endfor %}
+{% else %}
+- Ringkasan: {{ s.memory.brands_summary }}
+{% endif %}
+
+#### Storage — Total Disk Fisik {{ s.storage.total_disk_gb }} GB
+{% if s.storage.disks | length > 0 %}
+| Device | Type | Size (GB) | Transport | Vendor | Model | Serial |
+|---|---|---|---|---|---|---|
+{% for d in s.storage.disks %}
+| `/dev/{{ d.name }}` | {{ d.media_type }} | {{ d.size_gb }} | {{ d.transport }} | {{ d.vendor }} | {{ d.model }} | `{{ d.serial }}` |
+{% endfor %}
+{% endif %}
+{% if s.storage.mounts | length > 0 %}
+- **Filesystem Mounts:** {{ s.storage.mounts_summary }}
+{% endif %}
+
+#### GPU ({{ s.gpu.discrete_count }} Discrete | Driver: `{{ s.gpu.nvidia_driver_version }}` | CUDA: `{{ s.gpu.cuda_version }}`)
+{% if s.gpu.devices | length > 0 %}
+| Vendor | Model | Kind | VRAM (MB) | PCI Bus | Serial / UUID |
+|---|---|---|---|---|---|
+{% for g in s.gpu.devices %}
+| {{ g.vendor }} | {{ g.model }} | {{ g.kind }} | {{ g.vram_mb if g.vram_mb else '-' }} | `{{ g.pci_bus_id }}` | `{{ g.serial if g.serial != '-' else g.uuid }}` |
+{% endfor %}
+{% else %}
+- Tidak ada GPU terdeteksi.
+{% endif %}
+
+#### Network Interfaces
+{% if s.network.interfaces | length > 0 %}
+| Interface | MAC | IPv4 | Speed (Mbps) | State |
+|---|---|---|---|---|
+{% for n in s.network.interfaces %}
+| `{{ n.name }}` | `{{ n.mac }}` | `{{ n.ipv4 | join(', ') if n.ipv4 else '-' }}` | {{ n.speed_mbps if n.speed_mbps else '-' }} | {{ n.state }} |
+{% endfor %}
+{% else %}
+- Tidak ada physical NIC terdeteksi.
+{% endif %}
+{% if s.warnings | length > 0 %}
+
+> **Catatan:** {{ s.warnings | join('; ') }}
+{% endif %}
+{% endif %}
+
+---
+{% endfor %}

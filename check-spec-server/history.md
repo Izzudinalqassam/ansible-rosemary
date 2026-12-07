@@ -1,0 +1,7 @@
+# History
+
+## 2026-12-07 19:10 — Inisialisasi project check-spec-server (Audit Hardware Fleet)
+- **Status:** done
+- **Diubah:** `ansible.cfg`, `.gitignore`, `SYSTEM_MAP.md`, `README.md`, `inventory/{hosts.ini,group_vars/all.yml}.example`, `playbooks/check-spec.yml`, `roles/collect_spec/{files/collect_hw_spec.py,tasks/main.yml}`, `roles/export_report/{tasks/main.yml,templates/server-specs.{csv,md,html}.j2}` — bangun playbook audit hardware read-only (System/Board Serial, CPU, RAM per DIMM/merk, Storage/Disk serial, GPU NVIDIA/Intel iGPU/BMC, NIC) dengan export otomatis ke 4 format (`CSV`, `Markdown`, `HTML`, `JSON`).
+- **Blocker:** none
+- **Last State / Next Step:** Playbook lulus `--syntax-check` & `--list-tasks`, script collector `collect_hw_spec.py` diuji langsung di mesin lokal, dan render 4 format report tervalidasi pada campuran data lokal + mock Bare-Metal Dell R740 + mock Intel NUC + unreachable host. Siap diisi IP & credential di `inventory/` untuk audit ke server target.

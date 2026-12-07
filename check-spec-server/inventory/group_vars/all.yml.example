@@ -1,0 +1,17 @@
+---
+# =====================================================================
+# Contoh group_vars/all.yml — salin tanpa .example lalu isi credential asli
+# =====================================================================
+
+ansible_user: "your_ssh_user"
+ansible_ssh_pass: "your_ssh_password"          # atau hapus & pakai ansible_ssh_private_key_file
+# ansible_ssh_private_key_file: "~/.ssh/id_rsa"
+ansible_become_pass: "your_sudo_password"
+ansible_python_interpreter: "/usr/bin/python3"
+
+# Default false (100% read-only). Set true atau `-e "install_missing_tools=true"`
+# kalau ingin otomatis install dmidecode & pciutils saat belum ada di target.
+install_missing_tools: false
+
+# Folder output report (CSV, Markdown, HTML, JSON) di control node
+spec_report_dir: "{{ inventory_dir | dirname }}/reports"
