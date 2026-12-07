@@ -1,0 +1,43 @@
+---
+# =====================================================================
+# Tujuan: Hentikan stack monitoring (opsional hapus data jika remove_monitoring_data=true)
+# Jalankan: ansible-playbook playbooks/remove-monitoring.yml
+# Hapus permanen beserta data: ansible-playbook playbooks/remove-monitoring.yml -e "remove_monitoring_data=true"
+# Side Effects: Stop & hapus container monitoring-*; hapus {{ monitoring_root }} jika remove_monitoring_data=true
+# =====================================================================
+
+- name: "Hapus Stack Monitoring VisionAIre"
+  hosts: monitoring_servers
+  become: true
+  gather_facts: false
+  tags: [remove]
+  vars:
+    preflight_check_ports: false
+  roles:
+    - preflight
+  tasks:
+    - name: Cek apakah docker-compose.yml ada di {{ monitoring_root }}
+      ansible.builtin.stat:
+        path: "{{ monitoring_root }}/docker-compose.yml"
+      register: mon_compose_file
+
+    - name: Hentikan & hapus container monitoring ({{ compose_cmd }} down)
+      ansible.builtin.command: "{{ compose_cmd }} down --remove-orphans"
+      args:
+        chdir: "{{ monitoring_root }}"
+      when: mon_compose_file.stat.exists
+
+    - name: Hapus seluruh folder & data monitoring (remove_monitoring_data=true)
+      ansible.builtin.file:
+        path: "{{ monitoring_root }}"
+        state: absent
+      when: remove_monitoring_data | default(false) | bool
+
+    - name: Info status remove
+      ansible.builtin.debug:
+        msg: >-
+          {{
+            '✅ Container dihentikan & data di ' ~ monitoring_root ~ ' dihapus.'
+            if (remove_monitoring_data | default(false) | bool)
+            else '✅ Container dihentikan. Data/config di ' ~ monitoring_root ~ ' tetap disimpan (set -e remove_monitoring_data=true untuk hapus permanen).'
+          }}

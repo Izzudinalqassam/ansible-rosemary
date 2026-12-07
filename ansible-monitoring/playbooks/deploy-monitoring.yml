@@ -1,0 +1,21 @@
+---
+# =====================================================================
+# Tujuan: Deploy stack monitoring Grafana + Prometheus + Exporters per batch
+# Prasyarat: Docker & Docker Compose terinstall di server target
+# Jalankan: ansible-playbook playbooks/deploy-monitoring.yml
+# Custom batch: ansible-playbook playbooks/deploy-monitoring.yml -e "deploy_batch_size=10"
+# Side Effects: Render config di monitoring_root, start container monitoring-*,
+#               tulis laporan CSV ke reports/
+# =====================================================================
+
+- name: "Deploy & Verifikasi Stack Monitoring VisionAIre"
+  hosts: monitoring_servers
+  become: true
+  gather_facts: true
+  serial: "{{ deploy_batch_size | default(5) }}"
+  max_fail_percentage: "{{ deploy_max_fail_percentage | default(30) }}"
+  tags: [monitoring, deploy]
+  roles:
+    - preflight
+    - monitoring_stack
+    - verify_monitoring

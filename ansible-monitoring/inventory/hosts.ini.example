@@ -1,0 +1,14 @@
+# =====================================================================
+# Contoh inventory/hosts.ini — salin tanpa .example lalu isi IP server
+# Semua port monitoring & port container bisa di-override per host!
+# =====================================================================
+
+[monitoring_servers]
+# Server standar (pakai semua port default dari group_vars/all.yml)
+# 192.168.100.1
+
+# Server dengan custom port postgres (5435), v4 (4004), & custom port Grafana/Prometheus
+# 192.168.100.2 postgres_port=5435 v4_port=4004 grafana_port=13001 prometheus_port=19091
+
+# Mini PC / Intel NUC (tanpa fremisn, GPU exporter otomatis di-skip)
+# 192.168.100.3 fremisn_enabled=false

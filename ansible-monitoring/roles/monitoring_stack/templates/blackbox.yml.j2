@@ -1,0 +1,13 @@
+# Dikelola oleh Ansible (ansible-monitoring) — jangan edit manual
+modules:
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200, 201, 204, 301, 302, 401, 403]
+  tcp_connect:
+    prober: tcp
+    timeout: 5s
+    tcp:
+      preferred_ip_protocol: ip4

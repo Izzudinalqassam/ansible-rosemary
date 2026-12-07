@@ -1,0 +1,175 @@
+# =====================================================================
+# Dikelola oleh Ansible (ansible-monitoring) — jangan edit manual
+# Stack: Prometheus + Grafana + cAdvisor + Node/Blackbox/Postgres/NVIDIA GPU Exporters
+# =====================================================================
+version: "3.8"
+
+networks:
+  monitoring-net:
+    driver: bridge
+
+services:
+  monitoring-prometheus:
+    image: {{ prometheus_image }}
+    container_name: monitoring-prometheus
+    restart: unless-stopped
+    user: "65534:65534"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time={{ prometheus_retention_time }}"
+      - "--storage.tsdb.retention.size={{ prometheus_retention_size }}"
+      - "--web.enable-lifecycle"
+    ports:
+      - "{{ prometheus_bind_ip }}:{{ prometheus_port }}:9090"
+    volumes:
+      - {{ monitoring_root }}/config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - {{ monitoring_root }}/data/prometheus:/prometheus
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - monitoring-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  monitoring-grafana:
+    image: {{ grafana_image }}
+    container_name: monitoring-grafana
+    restart: unless-stopped
+    user: "472:472"
+    env_file:
+      - {{ monitoring_root }}/.env
+    ports:
+      - "{{ grafana_bind_ip }}:{{ grafana_port }}:3000"
+    volumes:
+      - {{ monitoring_root }}/grafana/provisioning:/etc/grafana/provisioning:ro
+      - {{ monitoring_root }}/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - {{ monitoring_root }}/data/grafana:/var/lib/grafana
+    depends_on:
+      - monitoring-prometheus
+    networks:
+      - monitoring-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  monitoring-cadvisor:
+    image: {{ cadvisor_image }}
+    container_name: monitoring-cadvisor
+    restart: unless-stopped
+    privileged: true
+    devices:
+      - /dev/kmsg:/dev/kmsg
+{% if monitoring_expose_exporters | default(true) | bool %}
+    ports:
+      - "{{ monitoring_exporter_bind_ip }}:{{ cadvisor_port }}:8080"
+{% endif %}
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    networks:
+      - monitoring-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  monitoring-node-exporter:
+    image: {{ node_exporter_image }}
+    container_name: monitoring-node-exporter
+    restart: unless-stopped
+    pid: host
+    command:
+      - "--path.rootfs=/host"
+{% if monitoring_expose_exporters | default(true) | bool %}
+    ports:
+      - "{{ monitoring_exporter_bind_ip }}:{{ node_exporter_port }}:9100"
+{% endif %}
+    volumes:
+      - /:/host:ro,rslave
+    networks:
+      - monitoring-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  monitoring-blackbox-exporter:
+    image: {{ blackbox_exporter_image }}
+    container_name: monitoring-blackbox-exporter
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/blackbox_exporter/config.yml"
+{% if monitoring_expose_exporters | default(true) | bool %}
+    ports:
+      - "{{ monitoring_exporter_bind_ip }}:{{ blackbox_exporter_port }}:9115"
+{% endif %}
+    volumes:
+      - {{ monitoring_root }}/config/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - monitoring-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+{% if postgres_enabled | default(true) | bool %}
+  monitoring-postgres-exporter:
+    image: {{ postgres_exporter_image }}
+    container_name: monitoring-postgres-exporter
+    restart: unless-stopped
+    env_file:
+      - {{ monitoring_root }}/.env
+    environment:
+      - DATA_SOURCE_URI=${POSTGRES_DATA_SOURCE_URI}
+      - DATA_SOURCE_USER=${POSTGRES_DATA_SOURCE_USER}
+      - DATA_SOURCE_PASS=${POSTGRES_DATA_SOURCE_PASS}
+{% if monitoring_expose_exporters | default(true) | bool %}
+    ports:
+      - "{{ monitoring_exporter_bind_ip }}:{{ postgres_exporter_port }}:9187"
+{% endif %}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - monitoring-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+{% endif %}
+
+{% if enable_nvidia_exporter | default(false) | bool %}
+  monitoring-nvidia-gpu-exporter:
+    image: {{ nvidia_gpu_exporter_image }}
+    container_name: monitoring-nvidia-gpu-exporter
+    restart: unless-stopped
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=utility
+{% if monitoring_expose_exporters | default(true) | bool %}
+    ports:
+      - "{{ monitoring_exporter_bind_ip }}:{{ nvidia_gpu_exporter_port }}:9835"
+{% endif %}
+    networks:
+      - monitoring-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+{% endif %}

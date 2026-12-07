@@ -1,0 +1,120 @@
+# Dikelola oleh Ansible (ansible-monitoring) — jangan edit manual
+global:
+  scrape_interval: {{ prometheus_scrape_interval }}
+  evaluation_interval: {{ prometheus_scrape_interval }}
+
+{% set http_probes = [] %}
+{% set tcp_probes = [] %}
+{% if v4_enabled | default(true) | bool %}
+  {% set p_entry = {'service': v4_container_name, 'port': (v4_port | string), 'target': (v4_host ~ ':' ~ v4_port) if v4_probe_module == 'tcp_connect' else ('http://' ~ v4_host ~ ':' ~ v4_port ~ (v4_health_path | default('/')))} %}
+  {% if v4_probe_module == 'http_2xx' %}
+    {% set _ = http_probes.append(p_entry) %}
+  {% else %}
+    {% set _ = tcp_probes.append(p_entry) %}
+  {% endif %}
+{% endif %}
+{% if fremisn_enabled | default(true) | bool %}
+  {% set p_entry = {'service': fremisn_container_name, 'port': (fremisn_port | string), 'target': (fremisn_host ~ ':' ~ fremisn_port) if fremisn_probe_module == 'tcp_connect' else ('http://' ~ fremisn_host ~ ':' ~ fremisn_port ~ (fremisn_health_path | default('/')))} %}
+  {% if fremisn_probe_module == 'http_2xx' %}
+    {% set _ = http_probes.append(p_entry) %}
+  {% else %}
+    {% set _ = tcp_probes.append(p_entry) %}
+  {% endif %}
+{% endif %}
+{% if lenz_enabled | default(true) | bool %}
+  {% set p_entry = {'service': lenz_container_name, 'port': (lenz_port | string), 'target': (lenz_host ~ ':' ~ lenz_port) if lenz_probe_module == 'tcp_connect' else ('http://' ~ lenz_host ~ ':' ~ lenz_port ~ (lenz_health_path | default('/')))} %}
+  {% if lenz_probe_module == 'http_2xx' %}
+    {% set _ = http_probes.append(p_entry) %}
+  {% else %}
+    {% set _ = tcp_probes.append(p_entry) %}
+  {% endif %}
+{% endif %}
+{% for sp in extra_service_probes | default([]) %}
+  {% set mod = sp.module | default('tcp_connect') %}
+  {% set p_entry = {'service': sp.name, 'port': (sp.port | string), 'target': (sp.host ~ ':' ~ sp.port) if mod == 'tcp_connect' else ('http://' ~ sp.host ~ ':' ~ sp.port ~ (sp.path | default('/')))} %}
+  {% if mod == 'http_2xx' %}
+    {% set _ = http_probes.append(p_entry) %}
+  {% else %}
+    {% set _ = tcp_probes.append(p_entry) %}
+  {% endif %}
+{% endfor %}
+
+scrape_configs:
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: "node-exporter"
+    static_configs:
+      - targets: ["monitoring-node-exporter:9100"]
+
+  - job_name: "cadvisor"
+    static_configs:
+      - targets: ["monitoring-cadvisor:8080"]
+
+{% if postgres_enabled | default(true) | bool %}
+  - job_name: "postgres-exporter"
+    static_configs:
+      - targets: ["monitoring-postgres-exporter:9187"]
+        labels:
+          service: "{{ postgres_container_name }}"
+          target_port: "{{ postgres_port }}"
+{% endif %}
+
+{% if enable_nvidia_exporter | default(false) | bool %}
+  - job_name: "nvidia-gpu-exporter"
+    static_configs:
+      - targets: ["monitoring-nvidia-gpu-exporter:9835"]
+{% endif %}
+
+{% if (fremisn_enabled | default(true) | bool) and (fremisn_metrics_enabled | default(false) | bool) %}
+  - job_name: "fremisn-metrics"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["{{ fremisn_host }}:{{ fremisn_metrics_port }}"]
+        labels:
+          service: "{{ fremisn_container_name }}"
+          target_port: "{{ fremisn_metrics_port }}"
+{% endif %}
+
+{% if tcp_probes | length > 0 %}
+  - job_name: "visionaire-tcp-probes"
+    metrics_path: /probe
+    params:
+      module: [tcp_connect]
+    static_configs:
+{% for p in tcp_probes %}
+      - targets: ["{{ p.target }}"]
+        labels:
+          service: "{{ p.service }}"
+          target_port: "{{ p.port }}"
+{% endfor %}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: monitoring-blackbox-exporter:9115
+{% endif %}
+
+{% if http_probes | length > 0 %}
+  - job_name: "visionaire-http-probes"
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+{% for p in http_probes %}
+      - targets: ["{{ p.target }}"]
+        labels:
+          service: "{{ p.service }}"
+          target_port: "{{ p.port }}"
+{% endfor %}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: monitoring-blackbox-exporter:9115
+{% endif %}

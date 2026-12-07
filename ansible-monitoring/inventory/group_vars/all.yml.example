@@ -1,0 +1,102 @@
+---
+# =====================================================================
+# Contoh group_vars/all.yml — salin tanpa .example lalu sesuaikan
+# Semua variabel port & target bisa di-override per host di hosts.ini!
+# =====================================================================
+
+# --- SSH / user untuk connect ke server target ---
+ansible_user: "your_ssh_user"
+ansible_ssh_pass: "your_ssh_password"          # atau hapus & pakai ansible_ssh_private_key_file
+# ansible_ssh_private_key_file: "~/.ssh/id_rsa"
+ansible_become_pass: "your_sudo_password"
+ansible_python_interpreter: "/usr/bin/python3"
+
+# --- Lokasi install stack monitoring ---
+# Jika /data ada -> /data/monitoring, jika tidak -> /opt/monitoring
+monitoring_root_if_data_exists: "/data/monitoring"
+monitoring_root_if_no_data: "/opt/monitoring"
+
+# --- Port service monitoring (default aman dari konflik v4 port 3000/9090) ---
+grafana_port: 13000
+grafana_bind_ip: "0.0.0.0"
+grafana_admin_user: "admin"
+grafana_admin_password: "CHANGE_ME_STRONG_PASSWORD"
+
+prometheus_port: 19090
+prometheus_bind_ip: "0.0.0.0"
+prometheus_retention_time: "15d"
+prometheus_retention_size: "5GB"
+prometheus_scrape_interval: "15s"
+
+# Expose port exporter ke host (false = hanya internal Docker network monitoring-net)
+monitoring_expose_exporters: true
+# "127.0.0.1" = hanya akses lokal host; ubah ke "0.0.0.0" jika diakses Prometheus eksternal
+monitoring_exporter_bind_ip: "127.0.0.1"
+
+cadvisor_port: 18080
+node_exporter_port: 19100
+postgres_exporter_port: 19187
+blackbox_exporter_port: 19115
+nvidia_gpu_exporter_port: 19400
+
+# --- Versi container images (pinned, tanpa :latest) ---
+grafana_image: "grafana/grafana:11.3.1"
+prometheus_image: "prom/prometheus:v2.55.1"
+cadvisor_image: "gcr.io/cadvisor/cadvisor:v0.49.1"
+node_exporter_image: "prom/node-exporter:v1.8.2"
+postgres_exporter_image: "prometheuscommunity/postgres-exporter:v0.16.0"
+blackbox_exporter_image: "prom/blackbox-exporter:v0.25.0"
+nvidia_gpu_exporter_image: "utkuozdemir/nvidia_gpu_exporter:1.2.1"
+
+# --- Auto-detect GPU NVIDIA ---
+# "auto" = aktifkan nvidia_gpu_exporter otomatis jika ada GPU + nvidia-smi OK
+# true   = wajib aktifkan; false = matikan (CPU-only)
+monitor_nvidia_gpu: "auto"
+
+# --- Target container VisionAIre (override per host di hosts.ini jika beda port) ---
+# 1. PostgreSQL / TimescaleDB
+postgres_enabled: true
+postgres_container_name: "timescaledb"
+postgres_host: "host.docker.internal"
+postgres_port: 5432
+postgres_db: "postgres"
+postgres_user: "postgres"
+postgres_password: "CHANGE_ME_DB_PASSWORD"
+postgres_sslmode: "disable"
+
+# 2. VisionAIre v4
+v4_enabled: true
+v4_container_name: "v4"
+v4_host: "host.docker.internal"
+v4_port: 4044
+v4_probe_module: "tcp_connect"
+v4_health_path: "/"
+
+# 3. Fremis-N
+fremisn_enabled: true
+fremisn_container_name: "fremisn"
+fremisn_host: "host.docker.internal"
+fremisn_port: 4005
+fremisn_probe_module: "tcp_connect"
+fremisn_health_path: "/"
+# Aktifkan jika fremisn mengekspos Prometheus /metrics di listen-port-monitoring
+fremisn_metrics_enabled: false
+fremisn_metrics_port: 4006
+
+# 4. Lenz Dashboard
+lenz_enabled: true
+lenz_container_name: "lenz-dashboard"
+lenz_host: "host.docker.internal"
+lenz_port: 4003
+lenz_probe_module: "http_2xx"
+lenz_health_path: "/"
+
+# Tambahan opsional (probe service lain / filter container tambahan di dashboard)
+# Contoh extra_service_probes:
+#   - { name: "qwertex", host: "host.docker.internal", port: 8080, module: "tcp_connect", path: "/" }
+extra_service_probes: []
+extra_container_names: []
+
+# --- Verifikasi & teardown ---
+verify_report_dir: "{{ inventory_dir | dirname }}/reports"
+remove_monitoring_data: false

@@ -1,0 +1,11 @@
+# Dikelola oleh Ansible (ansible-monitoring) — jangan edit manual
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus-visionaire
+    type: prometheus
+    access: proxy
+    url: http://monitoring-prometheus:9090
+    isDefault: true
+    editable: false

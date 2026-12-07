@@ -1,0 +1,157 @@
+---
+# =====================================================================
+# Tujuan: Pre-flight check sebelum deploy/verify/remove monitoring stack
+# Caller: playbooks/deploy-monitoring.yml, verify-monitoring.yml, remove-monitoring.yml
+# Dependensi: Docker daemon, docker compose / docker-compose, sysfs, ss
+# Main Functions: cek Docker -> deteksi compose -> set monitoring_root ->
+#                 deteksi GPU NVIDIA -> cek konflik port host
+# Side Effects: None (read-only checks)
+# =====================================================================
+
+- name: Cek Docker daemon aktif
+  ansible.builtin.command: docker info
+  register: preflight_docker
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "STOP — Docker belum terinstall atau tidak aktif"
+  ansible.builtin.fail:
+    msg: "❌ Docker tidak aktif di {{ inventory_hostname }}. Jalankan visionaire-deps-ansible terlebih dahulu."
+  when: preflight_docker.rc != 0
+
+- name: Cek Docker Compose v2 (docker compose)
+  ansible.builtin.command: docker compose version
+  register: preflight_compose_v2
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Cek Docker Compose v1 (docker-compose)
+  ansible.builtin.command: docker-compose --version
+  register: preflight_compose_v1
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: preflight_compose_v2.rc != 0
+
+- name: "STOP — Docker Compose tidak ditemukan"
+  ansible.builtin.fail:
+    msg: "❌ Baik 'docker compose' maupun 'docker-compose' tidak ditemukan di {{ inventory_hostname }}."
+  when:
+    - preflight_compose_v2.rc != 0
+    - (preflight_compose_v1.rc | default(1)) != 0
+
+- name: Set perintah Compose & metadata
+  ansible.builtin.set_fact:
+    compose_cmd: "{{ 'docker compose' if preflight_compose_v2.rc == 0 else 'docker-compose' }}"
+    compose_is_v1: "{{ preflight_compose_v2.rc != 0 }}"
+
+- name: Cek apakah /data ada di server
+  ansible.builtin.stat:
+    path: /data
+  register: preflight_data_dir
+
+- name: Set monitoring_root
+  ansible.builtin.set_fact:
+    monitoring_root: "{{ monitoring_root_if_data_exists if preflight_data_dir.stat.exists else monitoring_root_if_no_data }}"
+
+- name: Deteksi GPU NVIDIA via sysfs (vendor 0x10de, class display)
+  ansible.builtin.shell: |
+    for d in /sys/bus/pci/devices/*; do
+      [ -r "$d/vendor" ] || continue
+      [ "$(cat "$d/vendor")" = "0x10de" ] || continue
+      case "$(cat "$d/class")" in
+        0x03*) echo "$(basename "$d")" ;;
+      esac
+    done
+  register: preflight_gpu_sysfs
+  changed_when: false
+  check_mode: false
+
+- name: Cek nvidia-smi aktif (jika ada GPU)
+  ansible.builtin.command: nvidia-smi -L
+  register: preflight_nvidia_smi
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: (preflight_gpu_sysfs.stdout | trim | length) > 0
+
+- name: Set enable_nvidia_exporter
+  ansible.builtin.set_fact:
+    has_nvidia_gpu_ready: "{{ ((preflight_gpu_sysfs.stdout | trim | length) > 0) and ((preflight_nvidia_smi.rc | default(1)) == 0) }}"
+    enable_nvidia_exporter: >-
+      {{
+        true if ((monitor_nvidia_gpu | default('auto') | string | lower) == 'true')
+        else (false if ((monitor_nvidia_gpu | default('auto') | string | lower) == 'false')
+              else (((preflight_gpu_sysfs.stdout | trim | length) > 0) and ((preflight_nvidia_smi.rc | default(1)) == 0)))
+      }}
+
+- name: Info preflight server
+  ansible.builtin.debug:
+    msg:
+      - "Monitoring root : {{ monitoring_root }}"
+      - "Compose cmd     : {{ compose_cmd }} (v1={{ compose_is_v1 }})"
+      - "NVIDIA Exporter : {{ '✅ aktif' if enable_nvidia_exporter | bool else '⏭️  skip (CPU-only / disabled)' }}"
+
+# --- Cek konflik port host (hanya saat deploy) ---
+- name: Cek konflik port host dengan proses non-monitoring
+  when: preflight_check_ports | default(true) | bool
+  block:
+    - name: Kumpulkan port host yang akan dipakai stack monitoring
+      ansible.builtin.set_fact:
+        monitoring_ports_to_check: >-
+          {{
+            [
+              {'var': 'grafana_port', 'port': (grafana_port | int)},
+              {'var': 'prometheus_port', 'port': (prometheus_port | int)}
+            ] + (
+              [
+                {'var': 'cadvisor_port', 'port': (cadvisor_port | int)},
+                {'var': 'node_exporter_port', 'port': (node_exporter_port | int)},
+                {'var': 'blackbox_exporter_port', 'port': (blackbox_exporter_port | int)}
+              ] +
+              ([{'var': 'postgres_exporter_port', 'port': (postgres_exporter_port | int)}] if (postgres_enabled | default(true) | bool) else []) +
+              ([{'var': 'nvidia_gpu_exporter_port', 'port': (nvidia_gpu_exporter_port | int)}] if (enable_nvidia_exporter | bool) else [])
+              if (monitoring_expose_exporters | default(true) | bool)
+              else []
+            )
+          }}
+
+    - name: Ambil port yang sudah dipakai container monitoring-* (diabaikan)
+      ansible.builtin.shell: |
+        docker ps --filter "name=^/monitoring-" --format '{{ "{{" }}.Ports{{ "}}" }}' 2>/dev/null \
+          | grep -oE ':[0-9]+->' | tr -d ':->' | sort -u || true
+      register: monitoring_own_ports
+      changed_when: false
+      check_mode: false
+
+    - name: Cek daftar port yang sedang LISTEN di host
+      ansible.builtin.shell: |
+        own_ports="{{ monitoring_own_ports.stdout_lines | default([]) | join('|') }}"
+        ss_out=$(ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null || true)
+        {% for item in monitoring_ports_to_check %}
+        p="{{ item.port }}"
+        if [ -n "$own_ports" ] && echo "$p" | grep -qE "^($own_ports)$"; then
+          :
+        else
+          hit=$(printf '%s\n' "$ss_out" | awk -v port=":$p" '$4 ~ (port "$") || $4 ~ ("\\]:" port "$") {print $0; exit}')
+          if [ -n "$hit" ]; then
+            echo "CONFLICT {{ item.var }}=$p -> $hit"
+          fi
+        fi
+        {% endfor %}
+      args:
+        executable: /bin/bash
+      register: port_conflicts
+      changed_when: false
+      check_mode: false
+
+    - name: "STOP — ditemukan konflik port di host"
+      ansible.builtin.fail:
+        msg: |
+          ❌ Konflik port di {{ inventory_hostname }}! Port berikut sudah dipakai service lain:
+          {{ port_conflicts.stdout }}
+
+          Solusi: ubah variabel port di inventory/group_vars/all.yml atau per host di inventory/hosts.ini.
+      when: (port_conflicts.stdout | trim | length) > 0

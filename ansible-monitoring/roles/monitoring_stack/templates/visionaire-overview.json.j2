@@ -1,0 +1,260 @@
+{# =====================================================================
+   Tujuan: Dashboard Grafana VisionAIre (RED + USE layout, auto-provisioned)
+   Caller: roles/monitoring_stack/tasks/main.yml
+   ===================================================================== #}
+{% set watched_containers = [postgres_container_name, v4_container_name, fremisn_container_name, lenz_container_name] + (extra_container_names | default([])) %}
+{% set container_regex = '^/(' ~ (watched_containers | reject('equalto', '') | unique | join('|')) ~ ')$' %}
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["visionaire", "docker", "postgres", "gpu"],
+  "templating": { "list": [] },
+  "time": { "from": "now-1h", "to": "now" },
+  "timezone": "browser",
+  "title": "VisionAIre Services Overview",
+  "uid": "visionaire-overview",
+  "version": 1,
+  "panels": [
+    {
+      "type": "row",
+      "title": "Service Availability & Probe Latency",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "collapsed": false,
+      "id": 100
+    },
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Postgres ({{ postgres_container_name }}:{{ postgres_port }}) Up",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 1 },
+      "targets": [{ "expr": "pg_up", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "VisionAIre v4 ({{ v4_container_name }}:{{ v4_port }}) Up",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 1 },
+      "targets": [{ "expr": "probe_success{service=\"{{ v4_container_name }}\"}", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Fremis-N ({{ fremisn_container_name }}:{{ fremisn_port }}) Up",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 1 },
+      "targets": [{ "expr": "probe_success{service=\"{{ fremisn_container_name }}\"}", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Lenz Dashboard ({{ lenz_container_name }}:{{ lenz_port }}) Up",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 1 },
+      "targets": [{ "expr": "probe_success{service=\"{{ lenz_container_name }}\"}", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Service Probe Latency (ms)",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 5 },
+      "targets": [{ "expr": "probe_duration_seconds * 1000", "legendFormat": "{% raw %}{{service}} (:{{target_port}}){% endraw %}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "ms" }, "overrides": [] }
+    },
+    {
+      "type": "row",
+      "title": "Container Resources (cAdvisor)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 11 },
+      "collapsed": false,
+      "id": 101
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Container CPU Usage (%)",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 12 },
+      "targets": [{ "expr": "rate(container_cpu_usage_seconds_total{name=~\"{{ container_regex }}\"}[1m]) * 100", "legendFormat": "{% raw %}{{name}}{% endraw %}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent" }, "overrides": [] }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Container Memory Usage (MiB)",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 12 },
+      "targets": [{ "expr": "container_memory_working_set_bytes{name=~\"{{ container_regex }}\"} / 1024 / 1024", "legendFormat": "{% raw %}{{name}}{% endraw %}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "mbytes" }, "overrides": [] }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Container Network RX / TX (KB/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 12 },
+      "targets": [
+        { "expr": "rate(container_network_receive_bytes_total{name=~\"{{ container_regex }}\"}[1m]) / 1024", "legendFormat": "{% raw %}{{name}} RX{% endraw %}", "refId": "A" },
+        { "expr": "rate(container_network_transmit_bytes_total{name=~\"{{ container_regex }}\"}[1m]) / 1024", "legendFormat": "{% raw %}{{name}} TX{% endraw %}", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "KBs" }, "overrides": [] }
+    },
+    {
+      "type": "row",
+      "title": "PostgreSQL / TimescaleDB",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 19 },
+      "collapsed": false,
+      "id": 102
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Active vs Max Connections",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 20 },
+      "targets": [
+        { "expr": "sum(pg_stat_activity_count)", "legendFormat": "Active Connections", "refId": "A" },
+        { "expr": "pg_settings_max_connections", "legendFormat": "Max Connections", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Transactions/sec (Commit vs Rollback)",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 20 },
+      "targets": [
+        { "expr": "sum(rate(pg_stat_database_xact_commit[1m]))", "legendFormat": "Commits/s", "refId": "A" },
+        { "expr": "sum(rate(pg_stat_database_xact_rollback[1m]))", "legendFormat": "Rollbacks/s", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Database Size (MiB)",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 27 },
+      "targets": [{ "expr": "pg_database_size_bytes / 1024 / 1024", "legendFormat": "{% raw %}{{datname}}{% endraw %}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "mbytes" }, "overrides": [] }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Buffer Cache Hit Ratio (%)",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 27 },
+      "targets": [{ "expr": "(sum(rate(pg_stat_database_blks_hit[5m])) / (sum(rate(pg_stat_database_blks_hit[5m])) + sum(rate(pg_stat_database_blks_read[5m])))) * 100", "legendFormat": "Cache Hit %", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] }
+    },
+    {
+      "type": "row",
+      "title": "Host & NVIDIA GPU",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 34 },
+      "collapsed": false,
+      "id": 103
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Host CPU (%)",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 35 },
+      "targets": [{ "expr": "100 - (avg(rate(node_cpu_seconds_total{mode=\"idle\"}[1m])) * 100)", "legendFormat": "CPU %", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Host Memory (%)",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 35 },
+      "targets": [{ "expr": "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100", "legendFormat": "Memory %", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Disk Usage (%) (/ & /data)",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 35 },
+      "targets": [{ "expr": "(1 - (node_filesystem_avail_bytes{mountpoint=~\"/|/data\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{mountpoint=~\"/|/data\",fstype!~\"tmpfs|overlay\"})) * 100", "legendFormat": "{% raw %}{{mountpoint}}{% endraw %}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "GPU Utilization (%)",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 42 },
+      "targets": [{ "expr": "nvidia_smi_utilization_gpu_ratio * 100", "legendFormat": "{% raw %}GPU {{uuid}}{% endraw %}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "GPU Memory Used (MiB)",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 42 },
+      "targets": [{ "expr": "nvidia_smi_memory_used_bytes / 1024 / 1024", "legendFormat": "{% raw %}GPU {{uuid}}{% endraw %}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "mbytes" }, "overrides": [] }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "GPU Temperature (°C)",
+      "datasource": { "type": "prometheus", "uid": "prometheus-visionaire" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 42 },
+      "targets": [{ "expr": "nvidia_smi_temperature_gpu", "legendFormat": "{% raw %}GPU {{uuid}}{% endraw %}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "celsius" }, "overrides": [] }
+    }
+  ]
+}

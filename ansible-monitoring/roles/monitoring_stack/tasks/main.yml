@@ -1,0 +1,123 @@
+---
+# =====================================================================
+# Tujuan: Render konfigurasi & jalankan stack monitoring (Grafana, Prometheus, Exporters)
+# Caller: playbooks/deploy-monitoring.yml
+# Dependensi: role preflight (monitoring_root, compose_cmd, compose_is_v1, enable_nvidia_exporter)
+# Main Functions: buat direktori + permission -> render templates -> promtool check -> compose up / reload
+# Side Effects: tulis file di {{ monitoring_root }}, pull/start container monitoring-*, reload Prometheus
+# =====================================================================
+
+- name: Buat struktur direktori monitoring
+  ansible.builtin.file:
+    path: "{{ monitoring_root }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - config
+    - grafana/provisioning/datasources
+    - grafana/provisioning/dashboards
+    - grafana/dashboards
+
+- name: Buat folder data Prometheus (UID/GID 65534)
+  ansible.builtin.file:
+    path: "{{ monitoring_root }}/data/prometheus"
+    state: directory
+    owner: "65534"
+    group: "65534"
+    mode: "0755"
+
+- name: Buat folder data Grafana (UID/GID 472)
+  ansible.builtin.file:
+    path: "{{ monitoring_root }}/data/grafana"
+    state: directory
+    owner: "472"
+    group: "472"
+    mode: "0755"
+
+- name: Render .env monitoring (credential Grafana & Postgres Exporter)
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ monitoring_root }}/.env"
+    mode: "0600"
+  no_log: true
+  register: env_cfg
+
+- name: Render docker-compose.yml
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ monitoring_root }}/docker-compose.yml"
+    mode: "0644"
+    backup: yes
+  register: compose_cfg
+
+- name: Render blackbox.yml
+  ansible.builtin.template:
+    src: blackbox.yml.j2
+    dest: "{{ monitoring_root }}/config/blackbox.yml"
+    mode: "0644"
+  register: blackbox_cfg
+
+- name: Render prometheus.yml
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: "{{ monitoring_root }}/config/prometheus.yml"
+    mode: "0644"
+    backup: yes
+  register: prom_cfg
+
+- name: Render Grafana datasource provisioning
+  ansible.builtin.template:
+    src: grafana-datasource.yml.j2
+    dest: "{{ monitoring_root }}/grafana/provisioning/datasources/prometheus.yml"
+    mode: "0644"
+
+- name: Render Grafana dashboard provider
+  ansible.builtin.template:
+    src: grafana-dashboards.yml.j2
+    dest: "{{ monitoring_root }}/grafana/provisioning/dashboards/visionaire.yml"
+    mode: "0644"
+
+- name: Render dashboard VisionAIre Overview
+  ansible.builtin.template:
+    src: visionaire-overview.json.j2
+    dest: "{{ monitoring_root }}/grafana/dashboards/visionaire-overview.json"
+    mode: "0644"
+
+- name: Validasi konfigurasi Prometheus dengan promtool
+  ansible.builtin.command: >-
+    docker run --rm --entrypoint promtool
+    -v {{ monitoring_root }}/config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    {{ prometheus_image }} check config /etc/prometheus/prometheus.yml
+  register: promtool_check
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - prom_cfg is changed or blackbox_cfg is changed
+
+# docker-compose v1.29.2 + Docker 28.x bisa kena KeyError: 'ContainerConfig' saat recreate.
+- name: Recreate aman untuk docker-compose v1 jika compose berubah
+  ansible.builtin.command: "{{ compose_cmd }} down"
+  args:
+    chdir: "{{ monitoring_root }}"
+  when:
+    - not ansible_check_mode
+    - compose_is_v1 | bool
+    - compose_cfg is changed or env_cfg is changed
+
+- name: Jalankan stack monitoring ({{ compose_cmd }} up -d --remove-orphans)
+  ansible.builtin.command: "{{ compose_cmd }} up -d --remove-orphans"
+  args:
+    chdir: "{{ monitoring_root }}"
+  register: compose_up
+  changed_when: "'Started' in compose_up.stdout or 'Created' in compose_up.stdout or 'Recreated' in compose_up.stdout or 'Started' in compose_up.stderr or 'Created' in compose_up.stderr or 'Recreated' in compose_up.stderr"
+  when: not ansible_check_mode
+
+- name: Reload Prometheus zero-downtime (hanya config berubah)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ prometheus_port }}/-/reload"
+    method: POST
+    status_code: [200]
+  when:
+    - not ansible_check_mode
+    - prom_cfg is changed or blackbox_cfg is changed
+    - not (compose_cfg is changed or env_cfg is changed)
