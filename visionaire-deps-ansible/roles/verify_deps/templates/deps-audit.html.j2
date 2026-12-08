@@ -1,25 +1,27 @@
 {# =====================================================================
-   Tujuan: Shell utama laporan audit dependencies VisionAIre HTML (Self-Contained Offline via partials)
+   Tujuan: Shell HTML data-driven audit dependencies VisionAIre (JSON + client-side lazy render)
    Caller: roles/verify_deps/tasks/main.yml
-   Dependensi: partials/{report.css,host-card.html.j2,host-table.html.j2,report.js}, csv_text
-   Main Functions: susun KPI status fleet, toolbar pilih/filter/search, include Card & Table view
+   Dependensi: partials/{report.css,report.js}, verify_audit per host
+   Main Functions: serialisasi data fleet ke #reportData JSON -> include CSS & JS renderer
    Side Effects: None (dirender ke 1 file HTML oleh Ansible template task)
    ===================================================================== #}
-{% set csv_lines = csv_text.splitlines() %}
-{% set csv_map = {} %}
+{% set host_items = [] %}
 {% for h in ansible_play_hosts_all %}
-{% set _ = csv_map.update({h: csv_lines[loop.index] | default('')}) %}
+{% set hv = hostvars[h] | default({}) %}
+{% if hv.verify_audit is defined %}
+{% set _ = host_items.append({'host': h, 'audit': hv.verify_audit}) %}
+{% else %}
+{% set _ = host_items.append({'host': h}) %}
+{% endif %}
 {% endfor %}
-{% set csv_payload = {'header': csv_lines[0] | default(''), 'rows': csv_map, 'order': ansible_play_hosts_all} %}
+{% set report_payload = {'report_ts': report_ts, 'hosts': host_items} %}
 <!DOCTYPE html>
 <html lang="id">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VisionAIre-Dependencies-Audit-{{ report_ts | e }}</title>
-<style>
-{% include 'partials/report.css' %}
-</style>
+<style>{% include 'partials/report.css' %}</style>
 </head>
 <body>
 <table class="print-shell" role="presentation">
@@ -41,7 +43,6 @@
       <button class="btn btn-sec" id="dlAllCsvBtn" type="button">Export Semua CSV</button>
     </div>
   </header>
-
   <section class="kpis">
     <div class="kpi is-click" data-jump="all"><div class="lbl">Total Hosts</div><div class="val">{{ fleet_ok | length }}/{{ ansible_play_hosts_all | length }}</div><div class="sub">Passed / Total Fleet</div></div>
     <div class="kpi k-ok is-click" data-jump="ok"><div class="lbl">Passed (OK)</div><div class="val">{{ fleet_ok | length }}</div><div class="sub">Siap Deploy Service</div></div>
@@ -51,7 +52,6 @@
     <div class="kpi k-cpu is-click" data-jump="cpu"><div class="lbl">CPU-Only Nodes</div><div class="val">{{ fleet_cpu_only | length }}</div><div class="sub">Mini PC / Non-GPU</div></div>
     <div class="kpi k-teal"><div class="lbl">NVIDIA Held</div><div class="val">{{ fleet_nvidia_held | length }}/{{ fleet_gpu | length }}</div><div class="sub">Driver Anti-Update</div></div>
   </section>
-
   <div class="toolbar">
     <div class="filters">
       <button class="fbtn active" type="button" data-filter="all">All ({{ ansible_play_hosts_all | length }})</button>
@@ -65,24 +65,22 @@
       <button class="btn btn-sec" id="selectVisibleBtn" type="button">Pilih Tampil</button>
       <button class="btn btn-sec" id="clearSelectBtn" type="button" style="display:none;">Reset Pilihan</button>
       <button class="btn btn-sec" id="toggleTermBtn" type="button">Buka Bukti Terminal</button>
-      <span class="match-count" id="matchCount">Menampilkan {{ ansible_play_hosts_all | length }} dari {{ ansible_play_hosts_all | length }} server</span>
+      <span class="match-count" id="matchCount"></span>
       <input type="search" id="searchBox" placeholder="Cari IP, hostname, Docker, driver, data-root, error...">
     </div>
   </div>
-
   <div class="empty-state" id="emptyState">Tidak ada server yang cocok dengan filter atau pencarian saat ini.</div>
-
-{% include 'partials/host-card.html.j2' %}
-
-{% include 'partials/host-table.html.j2' %}
+  <div class="grid" id="hostGrid"></div>
+  <div class="table-wrap" id="hostTableWrap"></div>
+  <div class="load-more-wrap no-print" id="loadMoreWrap">
+    <button class="btn btn-sec" id="loadMoreBtn" type="button"></button>
+    <button class="btn btn-sec" id="loadAllBtn" type="button">Tampilkan Semua</button>
+  </div>
 </div>
   </td></tr></tbody>
   <tfoot class="print-foot-spacer"><tr><td><div class="print-gap"></div></td></tr></tfoot>
 </table>
-
-<script id="csvPayload" type="application/json">{{ csv_payload | to_json | replace('</', '<\\/') }}</script>
-<script>
-{% include 'partials/report.js' %}
-</script>
+<script id="reportData" type="application/json">{{ report_payload | to_json | replace('</', '<\\/') }}</script>
+<script>{% include 'partials/report.js' %}</script>
 </body>
 </html>

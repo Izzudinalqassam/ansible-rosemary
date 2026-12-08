@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-08 12:38 — Refactor laporan HTML ke Data-Driven JSON + Client-Side Lazy Render (Opsi 1)
+- **Status:** done
+- **Diubah:** `roles/export_report/tasks/main.yml`, `roles/export_report/templates/server-specs.html.j2`, `roles/export_report/templates/partials/{report.css,report.js}` (hapus `server-specs.csv.j2` & `partials/{server-card,server-table}.html.j2`) — ganti SSR Jinja per server dengan 1 baris `#reportData` JSON + renderer JS client-side (`esc()`, render hanya view aktif, pagination `20`/halaman, lazy `<details>`, builder CSV 30 kolom & auto-hydrate semua `<details>` saat PDF print).
+- **Blocker:** none
+- **Last State / Next Step:** Output HTML turun dari 1.308 baris (1 server) / puluhan ribu baris (50 server) menjadi konstan ~594 baris; lulus `node --check`, `--syntax-check`, real `ansible-playbook`, dan runtime test 50 server (pagination, XSS escape, 98 `<details>` print hydrate, 51 baris x 30 kolom CSV).
+
 ## 2026-12-08 12:26 — Auto-open DETAIL LENGKAP saat PDF, pilih server export (PDF/CSV), & modularisasi HTML partials
 - **Status:** done
 - **Diubah:** `roles/export_report/templates/server-specs.html.j2`, `roles/export_report/templates/partials/{report.css,server-card.html.j2,server-table.html.j2,report.js}`, `SYSTEM_MAP.md`, `README.md` — pecah template ~970 baris menjadi shell 89 baris + 4 partials modular (`partials/`), perbaiki `prepareForPrint()` agar membuka SEMUA `<details>` (`DETAIL LENGKAP` + `BUKTI TERMINAL`) dengan guard `isPrintPrepared`, tambah checkbox pilih server + `Pilih Tampil`/`Reset Pilihan` + tombol `PDF` per kartu untuk export PDF/CSV server tertentu.

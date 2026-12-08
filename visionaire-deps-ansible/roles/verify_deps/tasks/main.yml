@@ -352,9 +352,7 @@
         fleet_nvidia_held: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('verify_audit', 'defined') | selectattr('verify_audit.hold_status', 'equalto', 'held') | map(attribute='inventory_hostname') | list }}"
         fleet_report_html: "{{ verify_report_dir }}/deps-audit-{{ report_ts }}.html"
 
-    - name: Render CSV in-memory & tulis laporan HTML interaktif
-      vars:
-        csv_text: "{{ lookup('template', 'deps-audit.csv.j2') }}"
+    - name: Tulis laporan HTML interaktif
       ansible.builtin.template:
         src: deps-audit.html.j2
         dest: "{{ fleet_report_html }}"

@@ -2,8 +2,8 @@
 # =====================================================================
 # Tujuan: Export laporan spesifikasi fleet ke HTML interaktif (dengan tombol Export CSV di browser)
 # Caller: playbooks/check-spec.yml
-# Dependensi: role collect_spec (server_spec per host), server-specs.csv.j2, server-specs.html.j2
-# Main Functions: hitung agregasi fleet -> render CSV in-memory -> tulis 1 file HTML di control node -> ringkasan
+# Dependensi: role collect_spec (server_spec per host), server-specs.html.j2, partials/{report.css,report.js}
+# Main Functions: hitung agregasi fleet -> tulis 1 file HTML data-driven di control node -> ringkasan
 # Side Effects: tulis 1 file HTML di {{ spec_report_dir }}/server-specs-<ts>.html
 # =====================================================================
 
@@ -38,7 +38,6 @@
         fleet_baremetal_count: "{{ spec_ok_list | selectattr('system.server_type', 'equalto', 'Bare-Metal') | list | length }}"
         fleet_minipc_count: "{{ spec_ok_list | selectattr('system.server_type', 'equalto', 'Intel NUC') | list | length }}"
         fleet_vm_count: "{{ spec_ok_list | selectattr('system.server_type', 'equalto', 'VM') | list | length }}"
-        csv_text: "{{ lookup('template', 'server-specs.csv.j2') }}"
         spec_html_file: "{{ spec_report_dir }}/server-specs-{{ report_ts }}.html"
 
     - name: Tulis laporan HTML interaktif

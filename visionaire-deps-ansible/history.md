@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-08 12:38 — Refactor laporan HTML ke Data-Driven JSON + Client-Side Lazy Render (Opsi 1)
+- **Status:** done
+- **Diubah:** `roles/verify_deps/tasks/main.yml`, `roles/verify_deps/templates/deps-audit.html.j2`, `roles/verify_deps/templates/partials/{report.css,report.js}` (hapus `deps-audit.csv.j2` & `partials/{host-card,host-table}.html.j2`) — ganti SSR Jinja per host dengan 1 baris `#reportData` JSON + renderer JS client-side (`esc()`, render hanya view aktif, pagination `20`/halaman, lazy `Bukti Terminal`, builder CSV 16 kolom & auto-hydrate semua `<details>` saat PDF print).
+- **Blocker:** none
+- **Last State / Next Step:** Output HTML menjadi konstan ~464 baris (berapapun jumlah host); lulus `node --check`, `--syntax-check`, real `ansible-playbook`, dan runtime test 50 server (pagination, XSS escape, 49 `<details>` print hydrate, 51 baris x 16 kolom CSV).
+
 ## 2026-12-08 12:26 — Tambah pilih server export (PDF/CSV), auto-open bukti saat PDF, & modularisasi HTML partials
 - **Status:** done
 - **Diubah:** `roles/verify_deps/templates/deps-audit.html.j2`, `roles/verify_deps/templates/partials/{report.css,host-card.html.j2,host-table.html.j2,report.js}`, `SYSTEM_MAP.md`, `README.md` — pecah template menjadi shell 88 baris + 4 partials modular (`partials/`, 62–249 baris/file), tambah checkbox pilih server + `Pilih Tampil`/`Reset Pilihan` + tombol `PDF` per host untuk export server tertentu, serta `isPrintPrepared` guard agar semua `<details>` otomatis terbuka saat print.

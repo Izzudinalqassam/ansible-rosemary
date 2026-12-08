@@ -56,3 +56,8 @@ git checkout -- check-spec-server/
 - Perbaiki `prepareForPrint()` dengan `isPrintPrepared` guard agar membuka **semua** `<details>` (`DETAIL LENGKAP` dan `BUKTI TERMINAL`) pada kartu yang dicetak, lalu mengembalikan statusnya di `afterprint`.
 - Tambah checkbox pilih server (`.host-pick` sync Card & Table view), tombol `Pilih Tampil` / `Reset Pilihan`, dan tombol **`PDF`** 1-klik di setiap server card untuk mencetak atau mengexport CSV server tertentu saja (menyembunyikan KPI fleet total otomatis via `body.print-subset`).
 - Verifikasi: `--syntax-check` & end-to-end lokal `ansible-playbook` lulus (0 token Jinja, 30 kolom CSV OK).
+
+## Update 12:38 — Refactor Opsi 1 (Data-Driven JSON + Client-Side Lazy Render)
+- Hilangkan duplikasi loop SSR Jinja2 (`server-specs.csv.j2` + `partials/{server-card,server-table}.html.j2`); Ansible kini hanya menyisipkan 1 baris JSON `#reportData`.
+- `partials/report.js` merender hanya mode view yang aktif (Card atau Table), pagination `20` server per halaman, lazy-hydrate `DETAIL LENGKAP` & `Bukti Terminal`, serta auto-hydrate + buka semua `<details>` saat cetak PDF dan membangun CSV 30 kolom langsung di browser.
+- Verifikasi: ukuran HTML hasil generate menjadi konstan ~594 baris (berapapun jumlah servernya); lulus `node --check`, `--syntax-check`, real `ansible-playbook`, serta uji runtime Node.js 50 server (`pagination=20`, XSS `<script>` escaped, `98` `<details>` hydrated saat print, `51` baris x `30` kolom CSV).

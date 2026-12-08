@@ -19,6 +19,6 @@ Project Ansible untuk provisioning server VisionAIre di Ubuntu 22.04+: set timez
 
 ## Direktori Penting
 - `inventory/`: `hosts.ini` & `group_vars/all.yml` (gitignored), plus `*.example`.
-- `roles/verify_deps/templates/`: `deps-audit.html.j2` (shell utama + `{% include %}` ke `partials/{report.css,host-card.html.j2,host-table.html.j2,report.js}`) & `deps-audit.csv.j2`.
+- `roles/verify_deps/templates/`: `deps-audit.html.j2` (shell data-driven JSON `#reportData` + `{% include %}` ke `partials/{report.css,report.js}` untuk client-side lazy render Card/Table/PDF/CSV).
 - `compose-examples/`: template privat compose (gitignored).
 - `logs/`, `reports/`, `retry/`: output runtime Ansible (gitignored).

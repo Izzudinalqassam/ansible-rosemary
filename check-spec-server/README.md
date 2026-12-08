@@ -48,4 +48,5 @@ Setiap selesai dijalankan, otomatis terbentuk **1 file HTML** yang mudah dibaca 
   - Informasi **Storage & Mountpoints (`df -h`)** langsung terlihat di tiap server lengkap dengan `Size / Used / Avail / Use%`.
   - Panel **`htop` Live CPU, RAM & Top Processes** bergaya screenshot `htop` (meter per-core CPU user/sys/iowait, Mem/Swap bar, Tasks/Load, dan Top 10 proses) tampil langsung di tiap kartu server & PDF.
   - Panel **Bukti Terminal / Command Snapshot** (`uname -a`, `lscpu`, `free -h` + DIMM slots, `lsblk`, `df -h`, `nvidia-smi` / `lspci`) bergaya screenshot terminal gelap.
+  - Arsitektur **data-driven JSON + client-side lazy render** (file HTML tetap ~590 baris walau mengaudit 50–100 server, dilengkapi pagination `20` server per halaman agar buka di browser cepat).
   - Tombol **Export PDF (Print)** untuk menyimpan dokumentasi PDF siap kirim ke klien (otomatis membuka seluruh `DETAIL LENGKAP` & `Bukti Terminal` saat dicetak), **checkbox pilih server** + tombol **`PDF`** di tiap kartu untuk export server tertentu saja, dan **Export CSV** (UTF-8 BOM untuk Excel/Google Sheets).

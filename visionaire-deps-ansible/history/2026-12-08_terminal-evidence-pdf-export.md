@@ -44,3 +44,8 @@ git checkout -- visionaire-deps-ansible/
 - Tambah checkbox pilih server (`.host-pick` sync Card & Table view), tombol `Pilih Tampil` / `Reset Pilihan`, dan tombol **`PDF`** 1-klik per host (`body.print-subset` menyembunyikan KPI fleet global saat export sebagian/1 host).
 - Guard `isPrintPrepared` pada `prepareForPrint()` agar `beforeprint` tidak menimpa state awal dan semua `<details>` terbuka otomatis di PDF.
 - Verifikasi: `--syntax-check` & end-to-end lokal `ansible-playbook` lulus (0 token Jinja, 16 kolom CSV OK).
+
+## Update 12:38 — Refactor Opsi 1 (Data-Driven JSON + Client-Side Lazy Render)
+- Hilangkan `deps-audit.csv.j2` dan `partials/{host-card,host-table}.html.j2`; Ansible hanya menyisipkan 1 baris JSON `#reportData`.
+- `partials/report.js` merender hanya view aktif, pagination `20`/halaman, lazy-hydrate `Bukti Terminal`, auto-hydrate saat print, dan build CSV 16 kolom langsung di browser.
+- Verifikasi: ukuran HTML hasil generate menjadi konstan ~464 baris; lulus `node --check`, `--syntax-check`, real `ansible-playbook`, serta uji runtime Node.js 50 server (`pagination=20`, XSS `<script>` escaped, `49` `<details>` hydrated saat print, `51` baris x `16` kolom CSV).
