@@ -161,7 +161,7 @@ File: `inventory/group_vars/all.yml`
 | `reboot_on_pending_reboot` | Reboot jika `/var/run/reboot-required` bukan dari NVIDIA | `false` |
 | `docker_relocate_existing` | Pindah data-root meski sudah ada image/container | `false` |
 | `docker_smoke_test` | Test `docker run` (`false` jika di belakang 1 IP NAT) | `true` |
-| `verify_report_dir` | Folder output laporan CSV fleet di control node | `"reports"` |
+| `verify_report_dir` | Folder output laporan HTML audit fleet (+ Export CSV di browser) di control node | `"reports"` |
 
 **Kalau pakai SSH key** (bukan password):
 
@@ -430,7 +430,7 @@ NVIDIA Runtime : ✅ OK
 ====================================================
 ```
 
-Selain output per host, control node juga mencetak ringkasan fleet (`OK / FAILED / UNREACHABLE`) dan menyimpan laporan CSV di `reports/verify-<timestamp>.csv`. Jika ada host yang gagal, hanya host tersebut yang dihentikan dan tercatat di `retry/verify-dependencies.retry`.
+Selain output per host, control node juga mencetak ringkasan fleet (`OK / FAILED / UNREACHABLE`) dan menyimpan laporan HTML interaktif di `reports/deps-audit-<timestamp>.html` (lengkap dengan filter `OK / Failed / Unreachable / GPU / CPU-only`, mode Card & Table View, serta tombol **Export CSV**). Jika ada host yang gagal, hanya host tersebut yang dihentikan dan tercatat di `retry/verify-dependencies.retry`.
 
 ---
 

@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-08 10:58 — Tambah laporan audit HTML interaktif (deps-audit-<ts>.html) + Export CSV pada verify-dependencies.yml
+- **Status:** done
+- **Diubah:** `roles/verify_deps/tasks/main.yml`, `roles/verify_deps/templates/{deps-audit.html.j2,deps-audit.csv.j2}`, `playbooks/verify-dependencies.yml`, `inventory/group_vars/all.yml.example`, `README.md`, `SYSTEM_MAP.md` — kumpulkan fakta terstruktur `verify_audit` (hostname, OS, kernel, GPU model, status Python3/Docker/Service/Data-Root/Compose/NVIDIA Driver/Hold/Runtime/Auto-Reboot) dan hasilkan 1 laporan HTML interaktif `reports/deps-audit-<ts>.html` (Card & Table view, KPI & filter klik, callout remediation host gagal/unreachable, serta tombol Export CSV di browser).
+- **Blocker:** none
+- **Last State / Next Step:** `verify-dependencies.yml` & `full-deploy.yml` lulus `--syntax-check`, test lokal `ansible-playbook` menghasilkan `deps-audit-*.html` sebelum task `fail` (valid 16 kolom CSV, 0 token Jinja), dan template render test 4 skenario (`GPU OK`, `CPU-only OK`, `GPU FAILED`, `UNREACHABLE`) lulus. Siap dijalankan user ke fleet `visionaire_servers`.
+
 ## 2026-12-07 13:45 — Fix full-deploy.yml & sembunyikan compose-examples dari Git
 - **Status:** done
 - **Diubah:** `.gitignore`, `playbooks/full-deploy.yml`, `playbooks/init-services.yml`, `roles/set_timezone/tasks/main.yml`, `roles/init_folders/tasks/main.yml`, `roles/init_services/tasks/{main,detect_paths,docker_prerequisites,copy_services,replace_ip}.yml` — untrack & ignore `compose-examples/` (file lokal utuh), pindahkan `set-timezone.yml` setelah `install-dependencies.yml` (setelah bootstrap Python3), tambah `check_mode: false`/guard `--check` di `set_timezone`/`init_folders`/`init_services`, buat `target_ip` default `auto` per host untuk multi-server, tambah `backup: yes` & `| unique` & filter `all_services` saat replace `{ip}`.

@@ -83,7 +83,7 @@ docker_compose_download_url: "https://github.com/docker/compose/releases/downloa
 # Kosongkan ("") kalau mirror tidak menyediakan file .sha256
 docker_compose_checksum: "sha256:{{ docker_compose_download_url }}.sha256"
 
-# --- Laporan verifikasi (CSV per run, di control node) ---
+# --- Laporan verifikasi (HTML interaktif + tombol Export CSV di browser, di control node) ---
 verify_report_dir: "{{ inventory_dir | dirname }}/reports"
 
 # --- Path ke template compose-examples ---

@@ -1,0 +1,539 @@
+{# =====================================================================
+   Tujuan: Laporan Audit Dependencies VisionAIre Interaktif (Self-Contained HTML, Offline)
+   Caller: roles/verify_deps/tasks/main.yml
+   Dependensi: verify_audit facts per host, csv_text (in-memory CSV untuk export dari browser)
+   Main Functions: KPI status fleet, 8-tile cek dependensi per host, Card/Table view, Export CSV
+   Side Effects: None (dirender ke HTML file oleh Ansible template task)
+   ===================================================================== #}
+{% set csv_lines = csv_text.splitlines() %}
+{% set csv_map = {} %}
+{% for h in ansible_play_hosts_all %}
+{% set _ = csv_map.update({h: csv_lines[loop.index] | default('')}) %}
+{% endfor %}
+{% set csv_payload = {'header': csv_lines[0] | default(''), 'rows': csv_map, 'order': ansible_play_hosts_all} %}
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisionAIre Dependencies Audit — {{ report_ts | e }}</title>
+<style>
+  :root {
+    --bg: #f5f4ef;
+    --surface: #ffffff;
+    --surface-2: #edeae2;
+    --border: #d6d2c9;
+    --border-strong: #a8a29e;
+    --ink: #1c1917;
+    --muted: #57534e;
+    --ok: #15803d;
+    --ok-bg: #dcfce7;
+    --warn: #b45309;
+    --warn-bg: #fef3c7;
+    --bad: #b91c1c;
+    --bad-bg: #fee2e2;
+    --gpu: #0369a1;
+    --gpu-bg: #e0f2fe;
+    --cpu: #44403c;
+    --cpu-bg: #e7e5e4;
+    --teal: #0f766e;
+    --teal-bg: #ccfbf1;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); line-height: 1.45; }
+  .wrap { max-width: 1460px; margin: 0 auto; padding: 24px 20px 64px; }
+
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
+    gap: 16px; border-bottom: 2px solid var(--ink); padding-bottom: 14px; margin-bottom: 18px;
+  }
+  h1 { margin: 0; font-size: 23px; letter-spacing: -0.02em; }
+  .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; font-family: var(--mono); }
+  .header-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+  .btn {
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    padding: 8px 13px; border-radius: 6px; border: 1px solid var(--ink);
+    background: var(--ink); color: #fff; font-size: 12px; font-weight: 600;
+  }
+  .btn:hover { opacity: 0.88; }
+  .btn-sec { background: var(--surface); color: var(--ink); border-color: var(--border-strong); }
+  .btn-sec:hover { background: var(--surface-2); opacity: 1; }
+  .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; background: var(--surface); }
+  .seg button {
+    cursor: pointer; border: none; background: transparent; color: var(--ink);
+    padding: 7px 12px; font-size: 12px; font-weight: 600;
+  }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button.active { background: var(--ink); color: #fff; }
+
+  .kpis {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+    gap: 10px; margin-bottom: 18px;
+  }
+  .kpi {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    padding: 11px 13px; border-top: 3px solid var(--border-strong);
+  }
+  .kpi.is-click { cursor: pointer; transition: border-color 0.15s ease, transform 0.1s ease; }
+  .kpi.is-click:hover { border-color: var(--ink); transform: translateY(-1px); }
+  .kpi.k-ok { border-top-color: var(--ok); }
+  .kpi.k-bad { border-top-color: var(--bad); }
+  .kpi.k-warn { border-top-color: var(--warn); }
+  .kpi.k-gpu { border-top-color: var(--gpu); }
+  .kpi.k-cpu { border-top-color: var(--cpu); }
+  .kpi.k-teal { border-top-color: var(--teal); }
+  .kpi .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+  .kpi .val { font-size: 22px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
+  .kpi .sub { font-size: 11px; color: var(--muted); font-family: var(--mono); margin-top: 2px; }
+
+  .toolbar {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 12px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px;
+  }
+  .filters { display: flex; flex-wrap: wrap; gap: 6px; }
+  .fbtn {
+    cursor: pointer; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 11px; font-size: 12px; font-weight: 600; color: var(--ink);
+  }
+  .fbtn:hover { border-color: var(--border-strong); }
+  .fbtn.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .search-wrap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .match-count { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+  input[type="search"] {
+    padding: 7px 11px; border: 1px solid var(--border-strong); border-radius: 6px;
+    font-size: 13px; min-width: 280px; background: var(--surface); color: var(--ink);
+  }
+  @media (max-width: 520px) { input[type="search"] { min-width: 100%; } }
+
+  .grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    padding: 16px; border-left: 5px solid var(--ok);
+  }
+  .card[data-status="failed"] { border-left-color: var(--bad); background: #fffcfc; }
+  .card[data-status="unreachable"] { border-left-color: var(--warn); background: #fffdf7; }
+
+  .card-head {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+    gap: 10px; margin-bottom: 12px;
+  }
+  .title-block { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .host-title { font-size: 17px; font-weight: 700; }
+  .ip-pill {
+    font-family: var(--mono); font-size: 12px; background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 4px; padding: 1px 7px; font-weight: 600;
+  }
+  .os-line { font-family: var(--mono); font-size: 12px; color: var(--muted); width: 100%; margin-top: 2px; }
+
+  .badges { display: flex; flex-wrap: wrap; gap: 6px; }
+  .badge {
+    display: inline-block; padding: 3px 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; font-family: var(--mono);
+  }
+  .b-ok { background: var(--ok-bg); color: var(--ok); }
+  .b-bad { background: var(--bad-bg); color: var(--bad); }
+  .b-warn { background: var(--warn-bg); color: var(--warn); }
+  .b-gpu { background: var(--gpu-bg); color: var(--gpu); }
+  .b-cpu { background: var(--cpu-bg); color: var(--cpu); }
+  .b-teal { background: var(--teal-bg); color: var(--teal); }
+  .b-skip { background: var(--surface-2); color: var(--muted); }
+
+  .callout {
+    border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; font-size: 13px;
+  }
+  .callout-bad { background: var(--bad-bg); border: 1px solid #fecaca; color: #7f1d1d; }
+  .callout-warn { background: var(--warn-bg); border: 1px solid #fde68a; color: #78350f; }
+  .callout ul { margin: 6px 0 6px 18px; padding: 0; }
+  .callout code {
+    display: inline-block; background: rgba(255,255,255,0.72); border: 1px solid rgba(0,0,0,0.12);
+    border-radius: 4px; padding: 2px 6px; font-family: var(--mono); font-size: 11.5px;
+  }
+
+  .checks-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+    gap: 10px;
+  }
+  .tile {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 9px 11px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .tile.is-fail { border-color: #fca5a5; background: #fef2f2; }
+  .tile-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .tile-k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 700; }
+  .pill {
+    display: inline-block; padding: 1px 7px; border-radius: 999px;
+    font-size: 10px; font-weight: 700; font-family: var(--mono);
+  }
+  .p-pass { background: var(--ok-bg); color: var(--ok); }
+  .p-fail { background: var(--bad-bg); color: var(--bad); }
+  .p-skip { background: var(--surface-2); color: var(--muted); }
+  .p-info { background: var(--gpu-bg); color: var(--gpu); }
+  .tile-v { font-size: 12.5px; font-weight: 700; word-break: break-word; }
+  .tile-m { font-family: var(--mono); font-size: 11px; color: var(--muted); word-break: break-word; }
+
+  .table-wrap {
+    display: none; overflow-x: auto; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 8px;
+  }
+  .table-wrap.active { display: block; }
+  .grid.hidden { display: none; }
+  .fleet-table { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 1120px; }
+  .fleet-table th, .fleet-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .fleet-table th { background: var(--surface-2); font-size: 10px; text-transform: uppercase; color: var(--muted); position: sticky; top: 0; }
+  .fleet-table tr:hover td { background: var(--bg); }
+  .mono { font-family: var(--mono); font-size: 11.5px; }
+
+  .empty-state {
+    display: none; background: var(--surface); border: 1px dashed var(--border-strong);
+    border-radius: 8px; padding: 28px; text-align: center; color: var(--muted); font-size: 14px;
+  }
+  .empty-state.show { display: block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>VisionAIre Dependencies Audit Report</h1>
+      <div class="subtitle">Generated {{ report_ts | e }} &bull; verify-dependencies.yml &bull; {{ ansible_play_hosts_all | length }} Hosts</div>
+    </div>
+    <div class="header-actions">
+      <div class="seg" role="group" aria-label="Mode Tampilan">
+        <button type="button" id="viewCardBtn" class="active">Card View</button>
+        <button type="button" id="viewTableBtn">Table View</button>
+      </div>
+      <button class="btn" id="dlFilteredCsvBtn" type="button">Export CSV (<span id="csvCount">{{ ansible_play_hosts_all | length }}</span>)</button>
+      <button class="btn btn-sec" id="dlAllCsvBtn" type="button">Export Semua CSV</button>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi is-click" data-jump="all"><div class="lbl">Total Hosts</div><div class="val">{{ fleet_ok | length }}/{{ ansible_play_hosts_all | length }}</div><div class="sub">Passed / Total Fleet</div></div>
+    <div class="kpi k-ok is-click" data-jump="ok"><div class="lbl">Passed (OK)</div><div class="val">{{ fleet_ok | length }}</div><div class="sub">Siap Deploy Service</div></div>
+    <div class="kpi k-bad is-click" data-jump="failed"><div class="lbl">Failed</div><div class="val">{{ fleet_failed | length }}</div><div class="sub">Perlu Perbaikan</div></div>
+    <div class="kpi k-warn is-click" data-jump="unreachable"><div class="lbl">Unreachable</div><div class="val">{{ fleet_unreachable | length }}</div><div class="sub">SSH / Sudo Gagal</div></div>
+    <div class="kpi k-gpu is-click" data-jump="gpu"><div class="lbl">GPU Nodes</div><div class="val">{{ fleet_gpu | length }}</div><div class="sub">{{ fleet_total_gpu_units }} Unit GPU Total</div></div>
+    <div class="kpi k-cpu is-click" data-jump="cpu"><div class="lbl">CPU-Only Nodes</div><div class="val">{{ fleet_cpu_only | length }}</div><div class="sub">Mini PC / Non-GPU</div></div>
+    <div class="kpi k-teal"><div class="lbl">NVIDIA Held</div><div class="val">{{ fleet_nvidia_held | length }}/{{ fleet_gpu | length }}</div><div class="sub">Driver Anti-Update</div></div>
+  </section>
+
+  <div class="toolbar">
+    <div class="filters">
+      <button class="fbtn active" type="button" data-filter="all">All ({{ ansible_play_hosts_all | length }})</button>
+      <button class="fbtn" type="button" data-filter="ok">OK ({{ fleet_ok | length }})</button>
+      <button class="fbtn" type="button" data-filter="failed">Failed ({{ fleet_failed | length }})</button>
+      <button class="fbtn" type="button" data-filter="unreachable">Unreachable ({{ fleet_unreachable | length }})</button>
+      <button class="fbtn" type="button" data-filter="gpu">GPU ({{ fleet_gpu | length }})</button>
+      <button class="fbtn" type="button" data-filter="cpu">CPU-only ({{ fleet_cpu_only | length }})</button>
+    </div>
+    <div class="search-wrap">
+      <span class="match-count" id="matchCount">Menampilkan {{ ansible_play_hosts_all | length }} dari {{ ansible_play_hosts_all | length }} server</span>
+      <input type="search" id="searchBox" placeholder="Cari IP, hostname, Docker, driver, data-root, error...">
+    </div>
+  </div>
+
+  <div class="empty-state" id="emptyState">Tidak ada server yang cocok dengan filter atau pencarian saat ini.</div>
+
+  <div class="grid" id="hostGrid">
+    {% for h in ansible_play_hosts_all %}
+    {% set hv = hostvars[h] | default({}) %}
+    {% if hv.verify_audit is not defined %}
+    <article class="card" data-host="{{ h | e }}" data-status="unreachable" data-nodetype="unreachable">
+      <div class="card-head">
+        <div class="title-block">
+          <span class="host-title">{{ h | e }}</span>
+          <span class="ip-pill">{{ h | e }}</span>
+          <div class="os-line">Host tidak dapat diakses saat audit dependencies</div>
+        </div>
+        <div class="badges">
+          <span class="badge b-warn">UNREACHABLE</span>
+        </div>
+      </div>
+      <div class="callout callout-warn">
+        <strong>SSH / sudo gagal diakses.</strong> Cek koneksi jaringan, user SSH, atau password sudo pada <code>inventory/hosts.ini</code> dan <code>inventory/group_vars/all.yml</code>, lalu jalankan ulang:
+        <code>ansible-playbook playbooks/verify-dependencies.yml --limit {{ h | e }}</code>
+      </div>
+    </article>
+    {% else %}
+    {% set a = hv.verify_audit %}
+    {% set st_lower = a.status | lower %}
+    {% set nt_lower = 'gpu' if a.node_type == 'GPU' else 'cpu' %}
+    <article class="card" data-host="{{ h | e }}" data-status="{{ st_lower }}" data-nodetype="{{ nt_lower }}">
+      <div class="card-head">
+        <div class="title-block">
+          <span class="host-title">{{ a.hostname | e }}</span>
+          <span class="ip-pill">{{ h | e }}</span>
+          <div class="os-line">{{ a.os | e }} &bull; Kernel {{ a.kernel | e }} &bull; expect_gpu={{ a.expect_gpu_mode | e }}</div>
+        </div>
+        <div class="badges">
+          {% if nt_lower == 'gpu' %}
+          <span class="badge b-gpu">GPU &bull; {{ a.gpu_count }} Unit</span>
+          {% else %}
+          <span class="badge b-cpu">CPU-only</span>
+          {% endif %}
+          {% if a.driver_auto_rebooted %}
+          <span class="badge b-teal">Auto-Rebooted (NVML)</span>
+          {% endif %}
+          <span class="badge {{ 'b-ok' if st_lower == 'ok' else 'b-bad' }}">{{ a.status | e }}</span>
+        </div>
+      </div>
+
+      {% if a.failures | length > 0 %}
+      <div class="callout callout-bad">
+        <strong>Verifikasi Gagal ({{ a.failures | length }} item bermasalah):</strong>
+        <ul>
+          {% for f in a.failures %}
+          <li>{{ f | e }}</li>
+          {% endfor %}
+        </ul>
+        <div>Perbaiki dengan: <code>ansible-playbook playbooks/install-dependencies.yml --limit {{ h | e }}</code> lalu <code>ansible-playbook playbooks/verify-dependencies.yml --limit {{ h | e }}</code></div>
+      </div>
+      {% endif %}
+
+      <div class="checks-grid">
+        <div class="tile {{ '' if a.python3_ok else 'is-fail' }}">
+          <div class="tile-top"><span class="tile-k">Python3</span><span class="pill {{ 'p-pass' if a.python3_ok else 'p-fail' }}">{{ 'PASS' if a.python3_ok else 'FAIL' }}</span></div>
+          <div class="tile-v">{{ a.python3_ver | e if a.python3_ok else 'Tidak ditemukan' }}</div>
+          <div class="tile-m">Required oleh Ansible &amp; tooling</div>
+        </div>
+
+        <div class="tile {{ '' if a.docker_ok else 'is-fail' }}">
+          <div class="tile-top"><span class="tile-k">Docker Engine</span><span class="pill {{ 'p-pass' if a.docker_ok else 'p-fail' }}">{{ 'PASS' if a.docker_ok else 'FAIL' }}</span></div>
+          <div class="tile-v">{{ a.docker_ver | e if a.docker_ok else 'Tidak terinstall' }}</div>
+          <div class="tile-m">Container runtime</div>
+        </div>
+
+        <div class="tile {{ '' if a.docker_service_ok else 'is-fail' }}">
+          <div class="tile-top"><span class="tile-k">Docker Service</span><span class="pill {{ 'p-pass' if a.docker_service_ok else 'p-fail' }}">{{ 'PASS' if a.docker_service_ok else 'FAIL' }}</span></div>
+          <div class="tile-v">{{ a.docker_service_state | e }}</div>
+          <div class="tile-m">systemctl is-active docker</div>
+        </div>
+
+        <div class="tile">
+          <div class="tile-top"><span class="tile-k">Docker Data-Root</span><span class="pill p-info">PATH</span></div>
+          <div class="tile-v mono">{{ a.docker_root | e }}</div>
+          <div class="tile-m">Lokasi storage image &amp; container</div>
+        </div>
+
+        <div class="tile {{ '' if a.compose_ok else 'is-fail' }}">
+          <div class="tile-top"><span class="tile-k">docker-compose</span><span class="pill {{ 'p-pass' if a.compose_ok else 'p-fail' }}">{{ 'PASS' if a.compose_ok else 'FAIL' }}</span></div>
+          <div class="tile-v">{{ a.compose_ver | e }}</div>
+          <div class="tile-m">Expected: {{ a.compose_expected | e }}</div>
+        </div>
+
+        <div class="tile {{ 'is-fail' if a.driver_status == 'fail' else '' }}">
+          <div class="tile-top"><span class="tile-k">NVIDIA Driver</span><span class="pill {{ 'p-pass' if a.driver_status == 'ok' else ('p-skip' if a.driver_status == 'skip' else 'p-fail') }}">{{ a.driver_status | upper }}</span></div>
+          <div class="tile-v">{{ 'Skip (CPU-only)' if a.driver_status == 'skip' else (a.driver_ver | e if a.driver_status == 'ok' else 'nvidia-smi error') }}</div>
+          <div class="tile-m">{{ a.gpu_models | e if a.driver_status != 'fail' else a.driver_error | e }}</div>
+        </div>
+
+        <div class="tile {{ 'is-fail' if a.hold_status == 'not-held' else '' }}">
+          <div class="tile-top"><span class="tile-k">NVIDIA Hold</span><span class="pill {{ 'p-pass' if a.hold_status == 'held' else ('p-skip' if a.hold_status in ['skip', 'disabled'] else 'p-fail') }}">{{ 'PASS' if a.hold_status == 'held' else ('SKIP' if a.hold_status in ['skip', 'disabled'] else 'FAIL') }}</span></div>
+          <div class="tile-v">{{ a.hold_status | e }}</div>
+          <div class="tile-m">{{ a.hold_detail | e if a.hold_detail != '-' else 'Proteksi auto-update apt' }}</div>
+        </div>
+
+        <div class="tile {{ 'is-fail' if a.runtime_status == 'fail' else '' }}">
+          <div class="tile-top"><span class="tile-k">NVIDIA Runtime</span><span class="pill {{ 'p-pass' if a.runtime_status == 'ok' else ('p-skip' if a.runtime_status == 'skip' else 'p-fail') }}">{{ a.runtime_status | upper }}</span></div>
+          <div class="tile-v">{{ 'Skip (CPU-only)' if a.runtime_status == 'skip' else ('Terdaftar di Docker' if a.runtime_status == 'ok' else 'Tidak terdaftar') }}</div>
+          <div class="tile-m">nvidia-container-toolkit</div>
+        </div>
+      </div>
+    </article>
+    {% endif %}
+    {% endfor %}
+  </div>
+
+  <div class="table-wrap" id="hostTableWrap">
+    <table class="fleet-table">
+      <thead>
+        <tr>
+          <th>Host / Hostname</th>
+          <th>Tipe</th>
+          <th>Status</th>
+          <th>Python3</th>
+          <th>Docker</th>
+          <th>Service</th>
+          <th>Data-Root</th>
+          <th>Compose</th>
+          <th>NVIDIA Driver</th>
+          <th>Hold</th>
+          <th>Runtime</th>
+          <th>Catatan / Failure</th>
+        </tr>
+      </thead>
+      <tbody id="hostTableBody">
+        {% for h in ansible_play_hosts_all %}
+        {% set hv = hostvars[h] | default({}) %}
+        {% if hv.verify_audit is not defined %}
+        <tr data-host="{{ h | e }}" data-status="unreachable" data-nodetype="unreachable">
+          <td class="mono"><strong>{{ h | e }}</strong><div>-</div></td>
+          <td>-</td>
+          <td><span class="badge b-warn">UNREACHABLE</span></td>
+          <td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td>
+          <td>SSH / sudo gagal diakses</td>
+        </tr>
+        {% else %}
+        {% set a = hv.verify_audit %}
+        {% set st_lower = a.status | lower %}
+        {% set nt_lower = 'gpu' if a.node_type == 'GPU' else 'cpu' %}
+        <tr data-host="{{ h | e }}" data-status="{{ st_lower }}" data-nodetype="{{ nt_lower }}">
+          <td class="mono"><strong>{{ h | e }}</strong><div>{{ a.hostname | e }}</div></td>
+          <td><span class="badge {{ 'b-gpu' if nt_lower == 'gpu' else 'b-cpu' }}">{{ a.node_type | e }}{% if nt_lower == 'gpu' %} ({{ a.gpu_count }}){% endif %}</span></td>
+          <td><span class="badge {{ 'b-ok' if st_lower == 'ok' else 'b-bad' }}">{{ a.status | e }}</span></td>
+          <td><span class="pill {{ 'p-pass' if a.python3_ok else 'p-fail' }}">{{ 'PASS' if a.python3_ok else 'FAIL' }}</span></td>
+          <td><span class="pill {{ 'p-pass' if a.docker_ok else 'p-fail' }}">{{ 'PASS' if a.docker_ok else 'FAIL' }}</span><div class="mono">{{ a.docker_ver | e }}</div></td>
+          <td><span class="pill {{ 'p-pass' if a.docker_service_ok else 'p-fail' }}">{{ a.docker_service_state | e }}</span></td>
+          <td class="mono">{{ a.docker_root | e }}</td>
+          <td><span class="pill {{ 'p-pass' if a.compose_ok else 'p-fail' }}">{{ 'PASS' if a.compose_ok else 'FAIL' }}</span><div class="mono">{{ a.compose_ver | e }}</div></td>
+          <td><span class="pill {{ 'p-pass' if a.driver_status == 'ok' else ('p-skip' if a.driver_status == 'skip' else 'p-fail') }}">{{ a.driver_ver | e if a.driver_status == 'ok' else a.driver_status | upper }}</span></td>
+          <td><span class="pill {{ 'p-pass' if a.hold_status == 'held' else ('p-skip' if a.hold_status in ['skip', 'disabled'] else 'p-fail') }}">{{ a.hold_status | e }}</span></td>
+          <td><span class="pill {{ 'p-pass' if a.runtime_status == 'ok' else ('p-skip' if a.runtime_status == 'skip' else 'p-fail') }}">{{ a.runtime_status | upper }}</span></td>
+          <td>{{ a.failures | join('; ') | e if a.failures | length > 0 else '-' }}</td>
+        </tr>
+        {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script id="csvPayload" type="application/json">{{ csv_payload | to_json | replace('</', '<\\/') }}</script>
+<script>
+(function() {
+  var activeFilter = 'all';
+  var buttons = document.querySelectorAll('.fbtn');
+  var kpis = document.querySelectorAll('.kpi.is-click');
+  var searchBox = document.getElementById('searchBox');
+  var hostGrid = document.getElementById('hostGrid');
+  var hostTableWrap = document.getElementById('hostTableWrap');
+  var cards = document.querySelectorAll('#hostGrid .card');
+  var tableRows = document.querySelectorAll('#hostTableBody tr');
+  var matchCountEl = document.getElementById('matchCount');
+  var csvCountEl = document.getElementById('csvCount');
+  var emptyStateEl = document.getElementById('emptyState');
+  var viewCardBtn = document.getElementById('viewCardBtn');
+  var viewTableBtn = document.getElementById('viewTableBtn');
+  var payload = JSON.parse(document.getElementById('csvPayload').textContent);
+  var totalHosts = payload.order ? payload.order.length : cards.length;
+
+  function matches(el, q) {
+    var st = el.getAttribute('data-status');
+    var nt = el.getAttribute('data-nodetype');
+    var txt = el.textContent.toLowerCase();
+    var okFilter = (activeFilter === 'all') ||
+                   (activeFilter === 'ok' && st === 'ok') ||
+                   (activeFilter === 'failed' && st === 'failed') ||
+                   (activeFilter === 'unreachable' && st === 'unreachable') ||
+                   (activeFilter === 'gpu' && nt === 'gpu') ||
+                   (activeFilter === 'cpu' && nt === 'cpu');
+    var okSearch = !q || txt.indexOf(q) !== -1;
+    return okFilter && okSearch;
+  }
+
+  function apply() {
+    var q = (searchBox.value || '').toLowerCase().trim();
+    var visibleMap = {};
+    var visibleCount = 0;
+
+    cards.forEach(function(c) {
+      var show = matches(c, q);
+      c.style.display = show ? '' : 'none';
+      if (show) {
+        visibleMap[c.getAttribute('data-host')] = true;
+        visibleCount++;
+      }
+    });
+
+    tableRows.forEach(function(r) {
+      var host = r.getAttribute('data-host');
+      r.style.display = visibleMap[host] ? '' : 'none';
+    });
+
+    matchCountEl.textContent = 'Menampilkan ' + visibleCount + ' dari ' + totalHosts + ' server';
+    csvCountEl.textContent = String(visibleCount);
+    emptyStateEl.classList.toggle('show', visibleCount === 0);
+  }
+
+  function setFilter(nextFilter) {
+    activeFilter = nextFilter;
+    buttons.forEach(function(x) {
+      x.classList.toggle('active', x.getAttribute('data-filter') === nextFilter);
+    });
+    apply();
+  }
+
+  buttons.forEach(function(b) {
+    b.addEventListener('click', function() {
+      setFilter(b.getAttribute('data-filter'));
+    });
+  });
+
+  kpis.forEach(function(k) {
+    k.addEventListener('click', function() {
+      setFilter(k.getAttribute('data-jump'));
+    });
+  });
+
+  searchBox.addEventListener('input', apply);
+
+  viewCardBtn.addEventListener('click', function() {
+    viewCardBtn.classList.add('active');
+    viewTableBtn.classList.remove('active');
+    hostGrid.classList.remove('hidden');
+    hostTableWrap.classList.remove('active');
+  });
+
+  viewTableBtn.addEventListener('click', function() {
+    viewTableBtn.classList.add('active');
+    viewCardBtn.classList.remove('active');
+    hostGrid.classList.add('hidden');
+    hostTableWrap.classList.add('active');
+  });
+
+  function downloadCsv(hosts, suffix) {
+    var lines = [];
+    if (payload.header) {
+      lines.push(payload.header);
+    }
+    hosts.forEach(function(h) {
+      if (payload.rows && payload.rows[h]) {
+        lines.push(payload.rows[h]);
+      }
+    });
+    var csvString = '\uFEFF' + lines.join('\r\n') + '\r\n';
+    var blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'deps-audit-{{ report_ts | e }}' + suffix + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  document.getElementById('dlFilteredCsvBtn').addEventListener('click', function() {
+    var visibleHosts = [];
+    cards.forEach(function(c) {
+      if (c.style.display !== 'none') {
+        visibleHosts.push(c.getAttribute('data-host'));
+      }
+    });
+    var suffix = (visibleHosts.length === totalHosts) ? '' : '-filtered';
+    downloadCsv(visibleHosts, suffix);
+  });
+
+  document.getElementById('dlAllCsvBtn').addEventListener('click', function() {
+    downloadCsv(payload.order || [], '-all');
+  });
+
+  apply();
+})();
+</script>
+</body>
+</html>

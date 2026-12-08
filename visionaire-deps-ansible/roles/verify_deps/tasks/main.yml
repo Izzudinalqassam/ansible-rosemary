@@ -5,8 +5,9 @@
 # Dependensi: role gpu_facts (meta), role nvidia_hold, roles nvidia_driver, docker, nvidia_docker, docker_compose
 # Main Functions: cek nvidia-smi (auto-reboot jika NVML Driver/library version mismatch) ->
 #                 cek python3, docker, service, docker-compose, data-root, runtime nvidia ->
-#                 auto-hold NVIDIA (jika driver aktif) -> cek hold -> CSV report -> fail per host bermasalah
-# Side Effects: tulis {{ verify_report_dir }}/verify-<timestamp>.csv di control node;
+#                 auto-hold NVIDIA (jika driver aktif) -> cek hold -> kumpulkan verify_audit ->
+#                 HTML report (+ Export CSV di browser) -> fail per host bermasalah
+# Side Effects: tulis {{ verify_report_dir }}/deps-audit-<timestamp>.html di control node;
 #               pada server GPU dengan NVML mismatch & verify_reboot_on_nvml_mismatch=true: REBOOT server;
 #               pada server GPU dengan nvidia-smi OK & verify_enforce_nvidia_hold=true:
 #               apt-mark hold paket NVIDIA & tulis /etc/apt/apt.conf.d/99nvidia-hold-unattended
@@ -164,6 +165,27 @@
     - has_nvidia_gpu | bool
     - nvidia_hold_packages | default(true) | bool
 
+- name: "Verifikasi: Identitas host (hostname, OS, kernel, GPU model)"
+  ansible.builtin.shell: |
+    hn=$(hostname 2>/dev/null || echo "-")
+    os_name=$(grep -m1 '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"' | tr '|' '/')
+    [ -n "$os_name" ] || os_name=$(uname -s)
+    kern=$(uname -r 2>/dev/null || echo "-")
+    gpu_m="-"
+    if command -v nvidia-smi >/dev/null 2>&1; then
+      raw_g=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || true)
+      if [ -n "$raw_g" ]; then
+        gpu_m=$(printf '%s\n' "$raw_g" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | sort | uniq -c | awk '{cnt=$1; $1=""; sub(/^[[:space:]]+/, ""); printf "%sx %s, ", cnt, $0}' | sed 's/, $//' | tr '|' '/')
+      fi
+    fi
+    printf '%s|%s|%s|%s\n' "$hn" "$os_name" "$kern" "${gpu_m:--}"
+  args:
+    executable: /bin/bash
+  register: verify_host_meta
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
 # --- Kumpulkan semua hasil & tampilkan sekaligus ---
 
 - name: Kumpulkan daftar kegagalan
@@ -189,6 +211,42 @@
         else 'not-held'))
       }}
 
+- name: Bangun fakta audit terstruktur per host (verify_audit)
+  vars:
+    _meta: "{{ (verify_host_meta.stdout | default('-|-|-|-') | trim).split('|') }}"
+    _compose_ok: "{{ (verify_compose.rc == 0) and (compose_version_ok | default(false) | bool) }}"
+    _drv_err_raw: "{{ ((verify_nvidia_smi.stdout | default('')) ~ ' ' ~ (verify_nvidia_smi.stderr | default(''))) | trim | replace('\n', ' ') | truncate(120) }}"
+  ansible.builtin.set_fact:
+    verify_audit:
+      host: "{{ inventory_hostname }}"
+      hostname: "{{ _meta[0] | default(inventory_hostname) }}"
+      os: "{{ _meta[1] | default('-') }}"
+      kernel: "{{ _meta[2] | default('-') }}"
+      status: "{{ 'OK' if (verification_failures | length == 0) else 'FAILED' }}"
+      node_type: "{{ node_type | default('CPU-only') }}"
+      has_gpu: "{{ has_nvidia_gpu | bool }}"
+      gpu_count: "{{ nvidia_gpu_count | default(0) | int }}"
+      gpu_models: "{{ _meta[3] | default('-') if (has_nvidia_gpu | bool) else '-' }}"
+      expect_gpu_mode: "{{ expect_gpu_mode | default('auto') }}"
+      python3_ok: "{{ verify_python3.rc == 0 }}"
+      python3_ver: "{{ (verify_python3.stdout | default('-') | trim) if verify_python3.rc == 0 else '-' }}"
+      docker_ok: "{{ verify_docker.rc == 0 }}"
+      docker_ver: "{{ (verify_docker.stdout | default('-') | trim) if verify_docker.rc == 0 else '-' }}"
+      docker_service_ok: "{{ (verify_docker_service.stdout | default('') | trim) == 'active' }}"
+      docker_service_state: "{{ verify_docker_service.stdout | default('unknown') | trim }}"
+      docker_root: "{{ (verify_docker_root.stdout | default('-') | trim) if verify_docker_root.rc == 0 else '-' }}"
+      compose_ok: "{{ _compose_ok | bool }}"
+      compose_ver: "{{ (verify_compose.stdout | default('-') | trim) if verify_compose.rc == 0 else '-' }}"
+      compose_expected: "{{ docker_compose_version }}"
+      driver_status: "{{ 'skip' if not (has_nvidia_gpu | bool) else ('ok' if (verify_nvidia_smi.rc | default(1)) == 0 else 'fail') }}"
+      driver_ver: "{{ verify_driver_version }}"
+      driver_auto_rebooted: "{{ nvidia_auto_rebooted | default(false) | bool }}"
+      driver_error: "{{ '-' if (not (has_nvidia_gpu | bool) or (verify_nvidia_smi.rc | default(1)) == 0) else (_drv_err_raw | default('nvidia-smi error')) }}"
+      hold_status: "{{ verify_driver_hold }}"
+      hold_detail: "{{ verify_nvidia_hold.stdout | default('-') | trim if (has_nvidia_gpu | bool and (nvidia_hold_packages | default(true) | bool)) else '-' }}"
+      runtime_status: "{{ 'skip' if not (has_nvidia_gpu | bool) else ('ok' if ('nvidia' in (verify_nvidia_runtime.stdout | default(''))) else 'fail') }}"
+      failures: "{{ verification_failures }}"
+
 - name: Tampilkan hasil verifikasi
   ansible.builtin.debug:
     msg:
@@ -210,7 +268,7 @@
 # --- Laporan seluruh fleet (sekali saja, di control node) ---
 # Strategy linear: task ini jalan setelah SEMUA host selesai task sebelumnya.
 # Host unreachable tidak punya verification_failures -> ditandai UNREACHABLE.
-- name: Laporan fleet (CSV di control node)
+- name: Laporan fleet (HTML interaktif di control node)
   run_once: true
   delegate_to: localhost
   become: false
@@ -231,22 +289,17 @@
         fleet_unreachable: "{{ ansible_play_hosts_all | map('extract', hostvars) | rejectattr('verification_failures', 'defined') | map(attribute='inventory_hostname') | list }}"
         fleet_gpu: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('node_type', 'defined') | selectattr('node_type', 'equalto', 'GPU') | map(attribute='inventory_hostname') | list }}"
         fleet_cpu_only: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('node_type', 'defined') | selectattr('node_type', 'equalto', 'CPU-only') | map(attribute='inventory_hostname') | list }}"
-        fleet_report_file: "{{ verify_report_dir }}/verify-{{ report_ts }}.csv"
+        fleet_total_gpu_units: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('verify_audit', 'defined') | map(attribute='verify_audit.gpu_count') | map('int') | sum }}"
+        fleet_nvidia_held: "{{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('verify_audit', 'defined') | selectattr('verify_audit.hold_status', 'equalto', 'held') | map(attribute='inventory_hostname') | list }}"
+        fleet_report_html: "{{ verify_report_dir }}/deps-audit-{{ report_ts }}.html"
 
-    - name: Tulis laporan CSV
-      ansible.builtin.copy:
-        dest: "{{ fleet_report_file }}"
+    - name: Render CSV in-memory & tulis laporan HTML interaktif
+      vars:
+        csv_text: "{{ lookup('template', 'deps-audit.csv.j2') }}"
+      ansible.builtin.template:
+        src: deps-audit.html.j2
+        dest: "{{ fleet_report_html }}"
         mode: "0644"
-        content: |
-          host,status,node_type,gpu_count,driver,driver_hold,failures
-          {% for h in ansible_play_hosts_all %}
-          {% set hv = hostvars[h] %}
-          {% if hv.verification_failures is not defined %}
-          {{ h }},UNREACHABLE,-,-,-,-,"tidak bisa diverifikasi (SSH/sudo gagal)"
-          {% else %}
-          {{ h }},{{ 'OK' if hv.verification_failures | length == 0 else 'FAILED' }},{{ hv.node_type | default('-') }},{{ hv.nvidia_gpu_count | default(0) }},{{ hv.verify_driver_version | default('-') }},{{ hv.verify_driver_hold | default('-') }},"{{ hv.verification_failures | join('; ') }}"
-          {% endif %}
-          {% endfor %}
       check_mode: false
 
     - name: Ringkasan fleet
@@ -257,7 +310,7 @@
           - "✅ OK          : {{ fleet_ok | length }}"
           - "❌ FAILED      : {{ fleet_failed | length }} {{ fleet_failed if fleet_failed else '' }}"
           - "⚠️  UNREACHABLE : {{ fleet_unreachable | length }} {{ fleet_unreachable if fleet_unreachable else '' }}"
-          - "Laporan CSV    : {{ fleet_report_file }}"
+          - "Laporan HTML   : {{ fleet_report_html }} (buka di browser — tersedia tombol Export CSV)"
           - "Ulangi host gagal: ansible-playbook playbooks/install-dependencies.yml --limit @retry/verify-dependencies.retry"
           - "==========================================================="
 
