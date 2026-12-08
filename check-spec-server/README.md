@@ -1,12 +1,12 @@
 # check-spec-server
 
-Playbook Ansible **read-only** untuk mengaudit spesifikasi hardware & OS secara detail dari 1 hingga 100+ server — mencakup **Bare-Metal Server**, **Intel NUC / Mini PC**, maupun **VM** — lalu otomatis mengekspor laporan ke **4 format** di `reports/`.
+Playbook Ansible **read-only** untuk mengaudit spesifikasi hardware & OS secara detail dari 1 hingga 100+ server — dengan klasifikasi 3 tipe (**Bare-Metal**, **Intel NUC**, dan **VM**) — lalu mengekspor laporan **HTML interaktif** di `reports/` yang sudah dilengkapi tombol **Export CSV**.
 
 ## Spesifikasi yang Dikumpulkan
-1. **System, Chassis & BIOS:** Hostname, OS, kernel, uptime, form factor (`Bare-Metal Server` / `Intel NUC / Mini PC` / `Virtual Machine`), manufacturer, product name, **System Serial Number**, UUID, asset tag, **Motherboard vendor/model/serial**, dan versi BIOS.
+1. **System, Chassis & BIOS:** Hostname, OS, kernel, uptime, klasifikasi 3 tipe (`Bare-Metal` / `Intel NUC` / `VM`) + detail hypervisor (`vmware`, `kvm`, `qemu`, dll.), manufacturer, product name, **System Serial Number**, UUID, asset tag, **Motherboard vendor/model/serial**, dan versi BIOS.
 2. **CPU:** Model CPU, arsitektur, jumlah socket, physical cores, logical threads, dan max MHz.
 3. **RAM (Total & Per-Keping DIMM):** Total GB, jumlah slot terpakai/tersedia, serta detail tiap slot (**kapasitas, merk/manufacturer, tipe DDR4/DDR5, speed MT/s, part number, serial**).
-4. **Storage:** Daftar disk fisik (`NVMe` / `SSD` / `HDD`, vendor, model, kapasitas GB, transport, **disk serial**), plus ringkasan filesystem mounts (`/` & `/data`).
+4. **Storage & Mountpoints (`df -h`):** Daftar disk fisik (`NVMe` / `SSD` / `HDD`, vendor, model, kapasitas GB, transport, **disk serial**), plus tabel partisi/mount ala `df -h` (`Mountpoint`, `Filesystem`, `Type`, `Size`, `Used`, `Avail`, `Use%` + progress bar warna kapasitas).
 5. **GPU:** Deteksi **NVIDIA** (model, VRAM, driver, CUDA, serial/UUID, PCI bus) baik via `nvidia-smi` maupun PCI (`lspci`/sysfs walau driver belum terinstall), **Intel iGPU** (pada Intel NUC), **AMD**, serta menandai **BMC / Onboard VGA** (ASPEED/Matrox).
 6. **Network:** Interface fisik, MAC address, IPv4, speed Mbps, dan status link.
 
@@ -41,8 +41,9 @@ ansible-playbook playbooks/check-spec.yml -e "install_missing_tools=true"
 ---
 
 ## Output Laporan (`reports/`)
-Setiap selesai dijalankan, otomatis terbentuk **4 file** di `reports/`:
-- **`server-specs-<timestamp>.csv`** — siap dibuka di **Excel / Google Sheets**.
-- **`server-specs-<timestamp>.md`** — ringkasan fleet + rincian tabel per server (DIMM RAM, Disk, GPU, NIC).
-- **`server-specs-<timestamp>.html`** — laporan visual interaktif offline (filter `All / Bare-Metal / Intel NUC / With GPU / Unreachable`, search IP/serial/merk RAM/CPU/GPU, detail per server, dan tombol **Download CSV**).
-- **`server-specs-<timestamp>.json`** — JSON mentah terstruktur untuk integrasi/skrip lanjutan.
+Setiap selesai dijalankan, otomatis terbentuk **1 file HTML** yang mudah dibaca di `reports/`:
+- **`server-specs-<timestamp>.html`** — laporan visual interaktif offline:
+  - KPI & filter **3 kategori server** (`All`, `Bare-Metal`, `Intel NUC`, `VM`, `With GPU`, `Unreachable`) + search box.
+  - Mode tampilan **Card View** dan **Table View**.
+  - Informasi **Storage & Mountpoints (`df -h`)** langsung terlihat di tiap server lengkap dengan `Size / Used / Avail / Use%`.
+  - Tombol **Export CSV** (mengunduh CSV sesuai filter saat ini atau semua server, dengan UTF-8 BOM agar rapi di Excel/Google Sheets).

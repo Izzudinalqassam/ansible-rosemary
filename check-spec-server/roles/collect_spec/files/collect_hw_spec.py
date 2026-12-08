@@ -164,11 +164,41 @@ def collect_system(warnings):
         warnings.append(f"dmidecode gagal ({dmi_err.splitlines()[0]})")
 
     combined_id = f"{manufacturer} {product_name} {baseboard_vendor} {baseboard_product} {chassis_type}".lower()
-    if virtualization != "none":
-        form_factor = f"Virtual Machine ({virtualization})"
-    elif any(k in combined_id for k in ("nuc", "mini pc", "minipc", "beelink", "minisforum", "brix", "optiplex micro", "thinkcentre tiny", "prodesk mini")):
+    vm_keywords = (
+        "vmware",
+        "virtualbox",
+        "qemu",
+        "kvm",
+        "xen",
+        "bochs",
+        "proxmox",
+        "openstack",
+        "virtual machine",
+        "hyper-v",
+        "parallels",
+        "bhyve",
+        "nutanix",
+    )
+    nuc_keywords = (
+        "nuc",
+        "mini pc",
+        "minipc",
+        "beelink",
+        "minisforum",
+        "brix",
+        "optiplex micro",
+        "thinkcentre tiny",
+        "prodesk mini",
+    )
+
+    if virtualization != "none" or any(k in combined_id for k in vm_keywords):
+        server_type = "VM"
+        form_factor = f"Virtual Machine ({virtualization})" if virtualization != "none" else "Virtual Machine"
+    elif any(k in combined_id for k in nuc_keywords):
+        server_type = "Intel NUC"
         form_factor = "Intel NUC / Mini PC"
     else:
+        server_type = "Bare-Metal"
         form_factor = "Bare-Metal Server"
 
     return {
@@ -178,6 +208,7 @@ def collect_system(warnings):
         "kernel": kernel,
         "uptime_human": uptime_human,
         "virtualization": virtualization,
+        "server_type": server_type,
         "form_factor": form_factor,
         "manufacturer": manufacturer or "-",
         "product_name": product_name or "-",
@@ -330,6 +361,18 @@ def collect_memory(warnings):
     }
 
 
+def fmt_size_h(num_bytes):
+    """Format byte ke satuan biner mirip `df -h` (B, K, M, G, T, P)."""
+    val = float(max(num_bytes, 0))
+    for unit in ("B", "K", "M", "G", "T", "P"):
+        if val < 1024.0 or unit == "P":
+            if unit == "B":
+                return f"{int(val)}B"
+            return f"{val:.1f}{unit}"
+        val /= 1024.0
+    return f"{val:.1f}P"
+
+
 def collect_storage(warnings):
     disks = []
     rc, out, _ = run_cmd(["lsblk", "-J", "-b", "-d", "-o", "NAME,TYPE,SIZE,MODEL,VENDOR,SERIAL,ROTA,TRAN"])
@@ -389,21 +432,46 @@ def collect_storage(warnings):
 
     mounts = []
     rc_df, df_out, _ = run_cmd(["df", "-PT", "-B1"])
-    excluded_fs = {"tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "devpts", "efivarfs", "cgroup", "cgroup2"}
+    excluded_fs = {
+        "tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "devpts",
+        "efivarfs", "cgroup", "cgroup2", "autofs", "nsfs", "tracefs", "debugfs",
+        "pstore", "mqueue", "hugetlbfs", "rpc_pipefs", "securityfs", "fuse.lxcfs",
+    }
+    network_fs = {"zfs", "nfs", "nfs4", "cifs", "smb3", "glusterfs", "ceph"}
+    ignored_mount_prefixes = ("/snap/", "/var/lib/docker/", "/var/lib/containerd/", "/run/docker/")
     if rc_df == 0 and df_out:
         for line in df_out.splitlines()[1:]:
             parts = line.split()
             if len(parts) < 7:
                 continue
-            fs_dev, fstype, blocks, used, avail, pct, mnt = parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], " ".join(parts[6:])
-            if fstype in excluded_fs or not fs_dev.startswith("/dev/"):
+            fs_dev, fstype, blocks, used, avail, pct, mnt = (
+                parts[0],
+                parts[1],
+                parts[2],
+                parts[3],
+                parts[4],
+                parts[5],
+                " ".join(parts[6:]),
+            )
+            if fstype in excluded_fs:
+                continue
+            if not (fs_dev.startswith("/dev/") or fstype in network_fs):
+                continue
+            if mnt.startswith(ignored_mount_prefixes):
                 continue
             try:
-                size_gb = round(int(blocks) / (1024 ** 3), 1)
-                used_gb = round(int(used) / (1024 ** 3), 1)
-                avail_gb = round(int(avail) / (1024 ** 3), 1)
+                size_b = int(blocks)
+                used_b = int(used)
+                avail_b = int(avail)
+                size_gb = round(size_b / (1024 ** 3), 1)
+                used_gb = round(used_b / (1024 ** 3), 1)
+                avail_gb = round(avail_b / (1024 ** 3), 1)
             except ValueError:
                 continue
+            try:
+                use_pct_num = max(0, min(100, int(pct.rstrip("%"))))
+            except ValueError:
+                use_pct_num = 0
             mounts.append({
                 "device": fs_dev,
                 "fstype": fstype,
@@ -411,18 +479,24 @@ def collect_storage(warnings):
                 "size_gb": size_gb,
                 "used_gb": used_gb,
                 "avail_gb": avail_gb,
+                "size_h": fmt_size_h(size_b),
+                "used_h": fmt_size_h(used_b),
+                "avail_h": fmt_size_h(avail_b),
                 "use_pct": pct,
+                "use_pct_num": use_pct_num,
             })
+
+    mounts.sort(key=lambda m: (0 if m["mountpoint"] == "/" else 1, m["mountpoint"]))
 
     total_disk_gb = round(sum(d["size_gb"] for d in disks), 1)
     disks_summary = ", ".join(
         f"{d['name']} ({d['media_type']} {d['size_gb']}GB {d['model']})".strip()
         for d in disks
     ) or "-"
-    mounts_summary = ", ".join(
-        f"{m['mountpoint']}: {m['avail_gb']}/{m['size_gb']}GB free ({m['use_pct']})"
-        for m in mounts if m["mountpoint"] in ("/", "/data", "/home") or m["size_gb"] >= 20
-    ) or ", ".join(f"{m['mountpoint']}: {m['size_gb']}GB" for m in mounts) or "-"
+    mounts_summary = " | ".join(
+        f"{m['mountpoint']}: {m['used_h']}/{m['size_h']} ({m['avail_h']} free, {m['use_pct']})"
+        for m in mounts
+    ) or "-"
 
     return {
         "total_disk_gb": total_disk_gb,

@@ -1,10 +1,10 @@
 ---
 # =====================================================================
-# Tujuan: Export laporan spesifikasi fleet ke 4 format (CSV, Markdown, HTML, JSON)
+# Tujuan: Export laporan spesifikasi fleet ke HTML interaktif (dengan tombol Export CSV di browser)
 # Caller: playbooks/check-spec.yml
-# Dependensi: role collect_spec (server_spec per host)
-# Main Functions: hitung agregasi fleet -> tulis CSV, MD, HTML, JSON di control node -> ringkasan
-# Side Effects: tulis 4 file di {{ spec_report_dir }}/
+# Dependensi: role collect_spec (server_spec per host), server-specs.csv.j2, server-specs.html.j2
+# Main Functions: hitung agregasi fleet -> render CSV in-memory -> tulis 1 file HTML di control node -> ringkasan
+# Side Effects: tulis 1 file HTML di {{ spec_report_dir }}/server-specs-<ts>.html
 # =====================================================================
 
 - name: Export laporan spesifikasi seluruh fleet (control node)
@@ -35,27 +35,11 @@
         fleet_total_disk_gb: "{{ spec_ok_list | map(attribute='storage.total_disk_gb') | map('float') | sum }}"
         fleet_total_gpus: "{{ spec_ok_list | map(attribute='gpu.discrete_count') | map('int') | sum }}"
         fleet_gpu_hosts_count: "{{ spec_ok_list | selectattr('gpu.discrete_count', 'gt', 0) | list | length }}"
-        fleet_minipc_count: "{{ spec_ok_list | selectattr('system.form_factor', 'search', 'NUC|Mini PC') | list | length }}"
-        fleet_baremetal_count: "{{ spec_ok_list | selectattr('system.form_factor', 'equalto', 'Bare-Metal Server') | list | length }}"
+        fleet_baremetal_count: "{{ spec_ok_list | selectattr('system.server_type', 'equalto', 'Bare-Metal') | list | length }}"
+        fleet_minipc_count: "{{ spec_ok_list | selectattr('system.server_type', 'equalto', 'Intel NUC') | list | length }}"
+        fleet_vm_count: "{{ spec_ok_list | selectattr('system.server_type', 'equalto', 'VM') | list | length }}"
         csv_text: "{{ lookup('template', 'server-specs.csv.j2') }}"
-        spec_csv_file: "{{ spec_report_dir }}/server-specs-{{ report_ts }}.csv"
-        spec_md_file: "{{ spec_report_dir }}/server-specs-{{ report_ts }}.md"
         spec_html_file: "{{ spec_report_dir }}/server-specs-{{ report_ts }}.html"
-        spec_json_file: "{{ spec_report_dir }}/server-specs-{{ report_ts }}.json"
-
-    - name: Tulis laporan CSV
-      ansible.builtin.copy:
-        dest: "{{ spec_csv_file }}"
-        content: "{{ csv_text }}"
-        mode: "0644"
-      check_mode: false
-
-    - name: Tulis laporan Markdown
-      ansible.builtin.template:
-        src: server-specs.md.j2
-        dest: "{{ spec_md_file }}"
-        mode: "0644"
-      check_mode: false
 
     - name: Tulis laporan HTML interaktif
       ansible.builtin.template:
@@ -64,32 +48,12 @@
         mode: "0644"
       check_mode: false
 
-    - name: Tulis laporan JSON mentah
-      ansible.builtin.copy:
-        dest: "{{ spec_json_file }}"
-        mode: "0644"
-        content: |
-          {% set out = {'generated_at': report_ts, 'hosts': {}} %}
-          {% for h in ansible_play_hosts_all %}
-          {% set hv = hostvars[h] | default({}) %}
-          {% if hv.server_spec is defined %}
-          {% set _ = out['hosts'].update({h: {'status': 'OK', 'spec': hv.server_spec}}) %}
-          {% else %}
-          {% set _ = out['hosts'].update({h: {'status': 'UNREACHABLE'}}) %}
-          {% endif %}
-          {% endfor %}
-          {{ out | to_nice_json(indent=2) }}
-      check_mode: false
-
     - name: Ringkasan hasil audit spesifikasi server
       ansible.builtin.debug:
         msg:
           - "================= RINGKASAN AUDIT HARDWARE FLEET ================="
           - "Total Server   : {{ ansible_play_hosts_all | length }} (OK: {{ spec_ok_hosts | length }}, Unreachable: {{ spec_unreachable_hosts | length }})"
-          - "Tipe           : Bare-Metal={{ fleet_baremetal_count }}, Intel NUC/Mini PC={{ fleet_minipc_count }}"
+          - "Tipe           : Bare-Metal={{ fleet_baremetal_count }}, Intel NUC={{ fleet_minipc_count }}, VM={{ fleet_vm_count }}"
           - "Total Resource : {{ fleet_total_cores }} Cores / {{ fleet_total_threads }} Threads | {{ fleet_total_ram_gb | float | round(1) }} GB RAM | {{ fleet_total_disk_gb | float | round(1) }} GB Disk | {{ fleet_total_gpus }} GPU"
-          - "Report CSV     : {{ spec_csv_file }}"
-          - "Report MD      : {{ spec_md_file }}"
-          - "Report HTML    : {{ spec_html_file }}"
-          - "Report JSON    : {{ spec_json_file }}"
+          - "Report HTML    : {{ spec_html_file }} (buka di browser — tersedia tombol Export CSV)"
           - "=================================================================="

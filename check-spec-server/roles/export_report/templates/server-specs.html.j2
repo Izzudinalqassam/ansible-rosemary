@@ -1,19 +1,29 @@
 {# =====================================================================
    Tujuan: Laporan Detail Hardware Fleet Interaktif (Self-Contained HTML, Offline)
    Caller: roles/export_report/tasks/main.yml
+   Dependensi: server_spec facts, csv_text (in-memory CSV untuk export dari browser)
+   Main Functions: tampilkan KPI 3 tipe server (Bare-Metal/Intel NUC/VM), df -h storage mounts, Card/Table view, Export CSV
+   Side Effects: None (rendered to HTML file oleh Ansible template task)
    ===================================================================== #}
+{% set csv_lines = csv_text.splitlines() %}
+{% set csv_map = {} %}
+{% for h in ansible_play_hosts_all %}
+{% set _ = csv_map.update({h: csv_lines[loop.index] | default('')}) %}
+{% endfor %}
+{% set csv_payload = {'header': csv_lines[0] | default(''), 'rows': csv_map, 'order': ansible_play_hosts_all} %}
 <!DOCTYPE html>
 <html lang="id">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Server Hardware Spec Audit — {{ report_ts }}</title>
+<title>Server Hardware Spec Audit — {{ report_ts | e }}</title>
 <style>
   :root {
-    --bg: #f6f5f0;
+    --bg: #f5f4ef;
     --surface: #ffffff;
-    --surface-2: #efede6;
-    --border: #d6d3cd;
+    --surface-2: #edeae2;
+    --border: #d6d2c9;
+    --border-strong: #a8a29e;
     --ink: #1c1917;
     --muted: #57534e;
     --ok: #15803d;
@@ -22,92 +32,189 @@
     --warn-bg: #fef3c7;
     --bad: #b91c1c;
     --bad-bg: #fee2e2;
-    --blue: #0369a1;
-    --blue-bg: #e0f2fe;
+    --bm: #1c1917;
+    --bm-bg: #e7e5e4;
+    --nuc: #b45309;
+    --nuc-bg: #fef3c7;
+    --vm: #0f766e;
+    --vm-bg: #ccfbf1;
+    --gpu: #0369a1;
+    --gpu-bg: #e0f2fe;
     --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); line-height: 1.45; }
-  .wrap { max-width: 1420px; margin: 0 auto; padding: 24px 20px 56px; }
+  .wrap { max-width: 1460px; margin: 0 auto; padding: 24px 20px 64px; }
+
   header {
     display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
-    gap: 16px; border-bottom: 2px solid var(--ink); padding-bottom: 14px; margin-bottom: 20px;
+    gap: 16px; border-bottom: 2px solid var(--ink); padding-bottom: 14px; margin-bottom: 18px;
   }
-  h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+  h1 { margin: 0; font-size: 23px; letter-spacing: -0.02em; }
   .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; font-family: var(--mono); }
+  .header-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
   .btn {
-    cursor: pointer; display: inline-block; padding: 7px 12px; border-radius: 6px;
-    border: 1px solid var(--ink); background: var(--ink); color: #fff;
-    font-size: 12px; font-weight: 600; text-decoration: none;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    padding: 8px 13px; border-radius: 6px; border: 1px solid var(--ink);
+    background: var(--ink); color: #fff; font-size: 12px; font-weight: 600;
   }
-  .btn:hover { opacity: 0.85; }
+  .btn:hover { opacity: 0.88; }
+  .btn-sec { background: var(--surface); color: var(--ink); border-color: var(--border-strong); }
+  .btn-sec:hover { background: var(--surface-2); opacity: 1; }
+  .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; background: var(--surface); }
+  .seg button {
+    cursor: pointer; border: none; background: transparent; color: var(--ink);
+    padding: 7px 12px; font-size: 12px; font-weight: 600;
+  }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button.active { background: var(--ink); color: #fff; }
 
   .kpis {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
-    gap: 12px; margin-bottom: 22px;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+    gap: 10px; margin-bottom: 18px;
   }
-  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
-  .kpi .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .kpi {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    padding: 11px 13px; border-top: 3px solid var(--border-strong);
+  }
+  .kpi.is-click { cursor: pointer; transition: border-color 0.15s ease, transform 0.1s ease; }
+  .kpi.is-click:hover { border-color: var(--ink); transform: translateY(-1px); }
+  .kpi.k-bm { border-top-color: var(--bm); }
+  .kpi.k-nuc { border-top-color: var(--nuc); }
+  .kpi.k-vm { border-top-color: var(--vm); }
+  .kpi.k-gpu { border-top-color: var(--gpu); }
+  .kpi .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
   .kpi .val { font-size: 22px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
+  .kpi .sub { font-size: 11px; color: var(--muted); font-family: var(--mono); margin-top: 2px; }
 
   .toolbar {
     display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-    gap: 10px; margin-bottom: 14px;
+    gap: 10px; margin-bottom: 12px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px;
   }
   .filters { display: flex; flex-wrap: wrap; gap: 6px; }
   .fbtn {
-    cursor: pointer; background: var(--surface); border: 1px solid var(--border);
+    cursor: pointer; background: var(--bg); border: 1px solid var(--border);
     border-radius: 6px; padding: 6px 11px; font-size: 12px; font-weight: 600; color: var(--ink);
   }
+  .fbtn:hover { border-color: var(--border-strong); }
   .fbtn.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .search-wrap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .match-count { font-size: 12px; color: var(--muted); font-family: var(--mono); }
   input[type="search"] {
-    padding: 7px 11px; border: 1px solid var(--border); border-radius: 6px;
-    font-size: 13px; min-width: 260px; background: var(--surface);
+    padding: 7px 11px; border: 1px solid var(--border-strong); border-radius: 6px;
+    font-size: 13px; min-width: 280px; background: var(--surface); color: var(--ink);
   }
 
   .grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
   .card {
     background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
-    padding: 16px; border-left: 4px solid var(--ok);
+    padding: 16px; border-left: 5px solid var(--bm);
   }
-  .card.is-unreach { border-left-color: var(--bad); }
+  .card[data-type="minipc"] { border-left-color: var(--nuc); }
+  .card[data-type="vm"] { border-left-color: var(--vm); }
+  .card.is-unreach { border-left-color: var(--bad); background: #fffafa; }
+
   .card-head {
-    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-    gap: 10px; margin-bottom: 10px;
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+    gap: 10px; margin-bottom: 12px;
   }
-  .title-block { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
-  .host-title { font-size: 16px; font-weight: 700; }
-  .mono { font-family: var(--mono); font-size: 12px; }
+  .title-block { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .host-title { font-size: 17px; font-weight: 700; }
+  .ip-pill {
+    font-family: var(--mono); font-size: 12px; background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 4px; padding: 1px 7px; font-weight: 600;
+  }
+  .os-line { font-family: var(--mono); font-size: 12px; color: var(--muted); width: 100%; margin-top: 2px; }
+
   .badges { display: flex; flex-wrap: wrap; gap: 6px; }
   .badge {
-    display: inline-block; padding: 2px 8px; border-radius: 999px;
+    display: inline-block; padding: 3px 9px; border-radius: 999px;
     font-size: 11px; font-weight: 700; font-family: var(--mono);
   }
   .b-ok { background: var(--ok-bg); color: var(--ok); }
   .b-bad { background: var(--bad-bg); color: var(--bad); }
-  .b-gpu { background: var(--blue-bg); color: var(--blue); }
-  .b-nuc { background: var(--warn-bg); color: var(--warn); }
-  .b-bm { background: var(--surface-2); color: var(--ink); }
+  .b-gpu { background: var(--gpu-bg); color: var(--gpu); }
+  .b-nuc { background: var(--nuc-bg); color: var(--nuc); }
+  .b-vm { background: var(--vm-bg); color: var(--vm); }
+  .b-bm { background: var(--bm-bg); color: var(--bm); }
 
   .summary-cols {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-    gap: 10px; margin-bottom: 10px;
+    gap: 10px; margin-bottom: 12px;
   }
-  .kv { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
-  .kv .k { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-  .kv .v { font-size: 13px; font-weight: 600; margin-top: 2px; word-break: break-word; }
+  .kv { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 9px 11px; }
+  .kv .k { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; }
+  .kv .v { font-size: 13px; font-weight: 700; margin-top: 3px; word-break: break-word; }
+  .kv .m { font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin-top: 3px; word-break: break-word; }
+
+  .storage-box {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 10px 12px; margin-bottom: 8px;
+  }
+  .storage-head {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 8px; margin-bottom: 8px;
+  }
+  .storage-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700; color: var(--muted); }
+  .disk-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .disk-chip {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 4px;
+    padding: 3px 8px; font-family: var(--mono); font-size: 11.5px;
+  }
+
+  .df-table { width: 100%; border-collapse: collapse; font-size: 12px; background: var(--surface); border: 1px solid var(--border); }
+  .df-table th, .df-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  .df-table th { background: var(--surface-2); font-size: 10px; text-transform: uppercase; color: var(--muted); }
+  .df-table tr:last-child td { border-bottom: none; }
+  .num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+  .pct-cell { min-width: 125px; }
+  .pct-row { display: flex; align-items: center; gap: 7px; }
+  .bar-track { flex: 1; height: 8px; background: var(--surface-2); border-radius: 999px; overflow: hidden; min-width: 60px; }
+  .bar-fill { height: 100%; border-radius: 999px; background: var(--ok); }
+  .bar-fill.is-warn { background: var(--warn); }
+  .bar-fill.is-bad { background: var(--bad); }
 
   details { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
-  summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  summary {
+    cursor: pointer; font-size: 12px; font-weight: 700; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 0.04em;
+  }
   .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; margin-top: 10px; }
-  @media (max-width: 520px) { .detail-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 520px) {
+    .detail-grid { grid-template-columns: 1fr; }
+    input[type="search"] { min-width: 100%; }
+  }
 
-  table { width: 100%; border-collapse: collapse; font-size: 12px; border: 1px solid var(--border); }
-  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-  th { background: var(--surface-2); font-size: 10px; text-transform: uppercase; color: var(--muted); }
-  tr:last-child td { border-bottom: none; }
+  table.dtable { width: 100%; border-collapse: collapse; font-size: 12px; border: 1px solid var(--border); background: var(--surface); }
+  table.dtable th, table.dtable td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  table.dtable th { background: var(--surface-2); font-size: 10px; text-transform: uppercase; color: var(--muted); }
+  table.dtable tr:last-child td { border-bottom: none; }
   .sub-h { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .warn-note {
+    margin-top: 10px; padding: 8px 10px; border-radius: 6px;
+    background: var(--warn-bg); color: var(--warn); font-size: 12px; font-family: var(--mono);
+  }
+
+  .table-wrap {
+    display: none; overflow-x: auto; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 8px;
+  }
+  .table-wrap.active { display: block; }
+  .grid.hidden { display: none; }
+  .fleet-table { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 1050px; }
+  .fleet-table th, .fleet-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .fleet-table th { background: var(--surface-2); font-size: 10px; text-transform: uppercase; color: var(--muted); position: sticky; top: 0; }
+  .fleet-table tr:hover td { background: var(--bg); }
+
+  .empty-state {
+    display: none; background: var(--surface); border: 1px dashed var(--border-strong);
+    border-radius: 8px; padding: 28px; text-align: center; color: var(--muted); font-size: 14px;
+  }
+  .empty-state.show { display: block; }
 </style>
 </head>
 <body>
@@ -115,57 +222,79 @@
   <header>
     <div>
       <h1>Server Hardware Specification Audit</h1>
-      <div class="subtitle">Generated {{ report_ts }} &bull; Read-Only Ansible Inventory Audit</div>
+      <div class="subtitle">Generated {{ report_ts | e }} &bull; Read-Only Ansible Inventory Audit &bull; {{ ansible_play_hosts_all | length }} Hosts</div>
     </div>
-    <button class="btn" id="dlCsvBtn" type="button">Download CSV (Excel)</button>
+    <div class="header-actions">
+      <div class="seg" role="group" aria-label="Mode Tampilan">
+        <button type="button" id="viewCardBtn" class="active">Card View</button>
+        <button type="button" id="viewTableBtn">Table View</button>
+      </div>
+      <button class="btn" id="dlFilteredCsvBtn" type="button">Export CSV (<span id="csvCount">{{ ansible_play_hosts_all | length }}</span>)</button>
+      <button class="btn btn-sec" id="dlAllCsvBtn" type="button">Export Semua CSV</button>
+    </div>
   </header>
 
   <section class="kpis">
-    <div class="kpi"><div class="lbl">Total Servers</div><div class="val">{{ spec_ok_hosts | length }}/{{ ansible_play_hosts_all | length }}</div></div>
-    <div class="kpi"><div class="lbl">Bare-Metal</div><div class="val">{{ fleet_baremetal_count }}</div></div>
-    <div class="kpi"><div class="lbl">Intel NUC / Mini PC</div><div class="val">{{ fleet_minipc_count }}</div></div>
-    <div class="kpi"><div class="lbl">Physical Cores</div><div class="val">{{ fleet_total_cores }}</div></div>
-    <div class="kpi"><div class="lbl">Total RAM (GB)</div><div class="val">{{ fleet_total_ram_gb | float | round(1) }}</div></div>
-    <div class="kpi"><div class="lbl">Total Disk (GB)</div><div class="val">{{ fleet_total_disk_gb | float | round(1) }}</div></div>
-    <div class="kpi"><div class="lbl">Discrete GPUs</div><div class="val">{{ fleet_total_gpus }}</div></div>
+    <div class="kpi is-click" data-jump="all"><div class="lbl">Total Servers</div><div class="val">{{ spec_ok_hosts | length }}/{{ ansible_play_hosts_all | length }}</div><div class="sub">Unreachable: {{ spec_unreachable_hosts | length }}</div></div>
+    <div class="kpi k-bm is-click" data-jump="baremetal"><div class="lbl">Bare-Metal</div><div class="val">{{ fleet_baremetal_count }}</div><div class="sub">Physical Server</div></div>
+    <div class="kpi k-nuc is-click" data-jump="minipc"><div class="lbl">Intel NUC</div><div class="val">{{ fleet_minipc_count }}</div><div class="sub">Mini PC / Edge</div></div>
+    <div class="kpi k-vm is-click" data-jump="vm"><div class="lbl">Virtual Machine</div><div class="val">{{ fleet_vm_count }}</div><div class="sub">VM / Hypervisor</div></div>
+    <div class="kpi"><div class="lbl">CPU Capacity</div><div class="val">{{ fleet_total_cores }}C</div><div class="sub">{{ fleet_total_threads }} Logical Threads</div></div>
+    <div class="kpi"><div class="lbl">Total RAM</div><div class="val">{{ fleet_total_ram_gb | float | round(1) }} GB</div><div class="sub">Installed Memory</div></div>
+    <div class="kpi"><div class="lbl">Total Raw Disk</div><div class="val">{{ fleet_total_disk_gb | float | round(1) }} GB</div><div class="sub">Physical Block</div></div>
+    <div class="kpi k-gpu is-click" data-jump="gpu"><div class="lbl">Discrete GPUs</div><div class="val">{{ fleet_total_gpus }}</div><div class="sub">{{ fleet_gpu_hosts_count }} GPU Host</div></div>
   </section>
 
   <div class="toolbar">
     <div class="filters">
-      <button class="fbtn active" data-filter="all">All ({{ ansible_play_hosts_all | length }})</button>
-      <button class="fbtn" data-filter="baremetal">Bare-Metal ({{ fleet_baremetal_count }})</button>
-      <button class="fbtn" data-filter="minipc">Intel NUC / Mini PC ({{ fleet_minipc_count }})</button>
-      <button class="fbtn" data-filter="gpu">With GPU ({{ fleet_gpu_hosts_count }})</button>
-      <button class="fbtn" data-filter="unreachable">Unreachable ({{ spec_unreachable_hosts | length }})</button>
+      <button class="fbtn active" type="button" data-filter="all">All ({{ ansible_play_hosts_all | length }})</button>
+      <button class="fbtn" type="button" data-filter="baremetal">Bare-Metal ({{ fleet_baremetal_count }})</button>
+      <button class="fbtn" type="button" data-filter="minipc">Intel NUC ({{ fleet_minipc_count }})</button>
+      <button class="fbtn" type="button" data-filter="vm">VM ({{ fleet_vm_count }})</button>
+      <button class="fbtn" type="button" data-filter="gpu">With GPU ({{ fleet_gpu_hosts_count }})</button>
+      <button class="fbtn" type="button" data-filter="unreachable">Unreachable ({{ spec_unreachable_hosts | length }})</button>
     </div>
-    <input type="search" id="searchBox" placeholder="Cari IP, hostname, serial, RAM, CPU, GPU...">
+    <div class="search-wrap">
+      <span class="match-count" id="matchCount">Menampilkan {{ ansible_play_hosts_all | length }} dari {{ ansible_play_hosts_all | length }} server</span>
+      <input type="search" id="searchBox" placeholder="Cari IP, hostname, serial, CPU, RAM, mount /data, GPU...">
+    </div>
   </div>
+
+  <div class="empty-state" id="emptyState">Tidak ada server yang cocok dengan filter atau pencarian saat ini.</div>
 
   <div class="grid" id="serverGrid">
     {% for h in ansible_play_hosts_all %}
     {% set hv = hostvars[h] | default({}) %}
     {% if hv.server_spec is not defined %}
-    <div class="card is-unreach" data-type="unreachable" data-gpu="no">
+    <article class="card is-unreach" data-host="{{ h | e }}" data-type="unreachable" data-gpu="no">
       <div class="card-head">
         <div class="title-block">
-          <span class="host-title">{{ h }}</span>
-          <span class="mono">SSH / sudo gagal</span>
-        </div>
-        <span class="badge b-bad">UNREACHABLE</span>
-      </div>
-    </div>
-    {% else %}
-    {% set s = hv.server_spec %}
-    {% set ff = s.system.form_factor | lower %}
-    {% set dtype = 'minipc' if ('nuc' in ff or 'mini pc' in ff) else ('vm' if 'virtual' in ff else 'baremetal') %}
-    <div class="card" data-type="{{ dtype }}" data-gpu="{{ 'yes' if s.gpu.discrete_count > 0 else 'no' }}">
-      <div class="card-head">
-        <div class="title-block">
-          <span class="host-title">{{ s.system.hostname }}</span>
-          <span class="mono">{{ h }} &bull; {{ s.system.os_pretty }}</span>
+          <span class="host-title">{{ h | e }}</span>
+          <span class="ip-pill">{{ h | e }}</span>
+          <div class="os-line">SSH / sudo gagal diakses saat audit</div>
         </div>
         <div class="badges">
-          <span class="badge {{ 'b-nuc' if dtype == 'minipc' else 'b-bm' }}">{{ s.system.form_factor }}</span>
+          <span class="badge b-bad">UNREACHABLE</span>
+        </div>
+      </div>
+    </article>
+    {% else %}
+    {% set s = hv.server_spec %}
+    {% set stype = s.system.server_type | default('Bare-Metal') %}
+    {% set dtype = 'minipc' if stype == 'Intel NUC' else ('vm' if stype == 'VM' else 'baremetal') %}
+    {% set bcls = 'b-nuc' if dtype == 'minipc' else ('b-vm' if dtype == 'vm' else 'b-bm') %}
+    <article class="card" data-host="{{ h | e }}" data-type="{{ dtype }}" data-gpu="{{ 'yes' if s.gpu.discrete_count > 0 else 'no' }}">
+      <div class="card-head">
+        <div class="title-block">
+          <span class="host-title">{{ s.system.hostname | e }}</span>
+          <span class="ip-pill">{{ h | e }}</span>
+          {% if s.network.primary_ips and s.network.primary_ips != '-' and s.network.primary_ips != h %}
+          <span class="mono">IP: {{ s.network.primary_ips | e }}</span>
+          {% endif %}
+          <div class="os-line">{{ s.system.os_pretty | e }} &bull; Kernel {{ s.system.kernel | e }} &bull; Uptime {{ s.system.uptime_human | e }}</div>
+        </div>
+        <div class="badges">
+          <span class="badge {{ bcls }}">{{ stype | e }}{% if dtype == 'vm' and s.system.virtualization != 'none' %} &bull; {{ s.system.virtualization | e }}{% endif %}</span>
           {% if s.gpu.discrete_count > 0 %}<span class="badge b-gpu">{{ s.gpu.discrete_count }}x GPU</span>{% endif %}
           <span class="badge b-ok">OK</span>
         </div>
@@ -173,63 +302,109 @@
 
       <div class="summary-cols">
         <div class="kv">
-          <div class="k">System / Serial Number</div>
-          <div class="v">{{ s.system.manufacturer }} {{ s.system.product_name }}</div>
-          <div class="mono">SN: {{ s.system.serial_number }} | Board: {{ s.system.baseboard_serial }}</div>
+          <div class="k">System &amp; Serial Number</div>
+          <div class="v">{{ s.system.manufacturer | e }} {{ s.system.product_name | e }}</div>
+          <div class="m">SN: {{ s.system.serial_number | e }} | Board: {{ s.system.baseboard_serial | e }}</div>
         </div>
         <div class="kv">
           <div class="k">CPU</div>
-          <div class="v">{{ s.cpu.model }}</div>
-          <div class="mono">{{ s.cpu.sockets }}S / {{ s.cpu.physical_cores }}C / {{ s.cpu.logical_threads }}T</div>
+          <div class="v">{{ s.cpu.model | e }}</div>
+          <div class="m">{{ s.cpu.sockets }} Socket / {{ s.cpu.physical_cores }} Core / {{ s.cpu.logical_threads }} Thread</div>
         </div>
         <div class="kv">
           <div class="k">Memory (RAM)</div>
-          <div class="v">{{ s.memory.total_gb }} GB ({{ s.memory.slots_used }}/{{ s.memory.slots_total }} slots)</div>
-          <div class="mono">{{ s.memory.brands_summary }}</div>
-        </div>
-        <div class="kv">
-          <div class="k">Storage</div>
-          <div class="v">{{ s.storage.total_disk_gb }} GB Raw Disk</div>
-          <div class="mono">{{ s.storage.disks_summary }}</div>
+          <div class="v">{{ s.memory.total_gb }} GB ({{ s.memory.slots_used }}/{{ s.memory.slots_total }} slot)</div>
+          <div class="m">{{ s.memory.brands_summary | e }}</div>
         </div>
         <div class="kv">
           <div class="k">GPU</div>
-          <div class="v">{{ s.gpu.gpu_summary }}</div>
-          <div class="mono">Driver: {{ s.gpu.nvidia_driver_version }} | CUDA: {{ s.gpu.cuda_version }}</div>
+          <div class="v">{{ s.gpu.gpu_summary | e }}</div>
+          <div class="m">Driver: {{ s.gpu.nvidia_driver_version | e }} | CUDA: {{ s.gpu.cuda_version | e }}</div>
         </div>
       </div>
 
+      <div class="storage-box">
+        <div class="storage-head">
+          <span class="storage-title">Storage &amp; Filesystem Mounts (df -h)</span>
+          <span class="mono"><strong>Total Disk Fisik:</strong> {{ s.storage.total_disk_gb }} GB</span>
+        </div>
+        {% if s.storage.disks | length > 0 %}
+        <div class="disk-chips">
+          {% for d in s.storage.disks %}
+          <span class="disk-chip">/dev/{{ d.name | e }} &bull; {{ d.media_type | e }} &bull; {{ d.size_gb }} GB &bull; {{ d.model | e }}</span>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if s.storage.mounts | length > 0 %}
+        <table class="df-table">
+          <thead>
+            <tr>
+              <th>Mountpoint</th>
+              <th>Filesystem</th>
+              <th>Type</th>
+              <th class="num">Size</th>
+              <th class="num">Used</th>
+              <th class="num">Avail</th>
+              <th class="pct-cell">Use%</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for m in s.storage.mounts %}
+            {% set pct_val = m.use_pct_num | default(0) | int %}
+            {% set bar_cls = 'is-bad' if pct_val >= 85 else ('is-warn' if pct_val >= 70 else '') %}
+            <tr>
+              <td class="mono"><strong>{{ m.mountpoint | e }}</strong></td>
+              <td class="mono">{{ m.device | e }}</td>
+              <td class="mono">{{ m.fstype | e }}</td>
+              <td class="num">{{ m.size_h | default(m.size_gb ~ 'G') | e }}</td>
+              <td class="num">{{ m.used_h | default(m.used_gb ~ 'G') | e }}</td>
+              <td class="num">{{ m.avail_h | default(m.avail_gb ~ 'G') | e }}</td>
+              <td class="pct-cell">
+                <div class="pct-row">
+                  <div class="bar-track"><div class="bar-fill {{ bar_cls }}" style="width: {{ pct_val }}%"></div></div>
+                  <span class="mono">{{ m.use_pct | e }}</span>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <div class="mono" style="color: var(--muted);">Tidak ada mount filesystem (/dev/*) terdeteksi.</div>
+        {% endif %}
+      </div>
+
       <details>
-        <summary>Detail Hardware (DIMM RAM, Disk Serial, Mounts, GPU, BIOS, NIC)</summary>
+        <summary>Detail Lengkap (DIMM RAM, Disk Serial, Motherboard/BIOS, GPU &amp; NIC)</summary>
         <div class="detail-grid">
           <div>
             <p class="sub-h">System, Motherboard &amp; BIOS</p>
-            <table>
-              <tr><th>System UUID</th><td class="mono">{{ s.system.system_uuid }}</td></tr>
-              <tr><th>Asset Tag / Chassis</th><td class="mono">{{ s.system.asset_tag }} / {{ s.system.chassis_type }}</td></tr>
-              <tr><th>Motherboard</th><td class="mono">{{ s.system.baseboard_vendor }} {{ s.system.baseboard_product }} ({{ s.system.baseboard_serial }})</td></tr>
-              <tr><th>BIOS</th><td class="mono">{{ s.system.bios_vendor }} {{ s.system.bios_version }} ({{ s.system.bios_date }})</td></tr>
-              <tr><th>Kernel / Uptime</th><td class="mono">{{ s.system.kernel }} / {{ s.system.uptime_human }}</td></tr>
+            <table class="dtable">
+              <tr><th>Form Factor</th><td class="mono">{{ s.system.form_factor | e }}</td></tr>
+              <tr><th>System UUID</th><td class="mono">{{ s.system.system_uuid | e }}</td></tr>
+              <tr><th>Asset Tag / Chassis</th><td class="mono">{{ s.system.asset_tag | e }} / {{ s.system.chassis_type | e }}</td></tr>
+              <tr><th>Motherboard</th><td class="mono">{{ s.system.baseboard_vendor | e }} {{ s.system.baseboard_product | e }} ({{ s.system.baseboard_serial | e }})</td></tr>
+              <tr><th>BIOS</th><td class="mono">{{ s.system.bios_vendor | e }} {{ s.system.bios_version | e }} ({{ s.system.bios_date | e }})</td></tr>
             </table>
           </div>
 
           <div>
             <p class="sub-h">RAM Modules (Per Slot)</p>
-            <table>
+            <table class="dtable">
               <thead><tr><th>Slot</th><th>Size</th><th>Type</th><th>Speed</th><th>Brand / Part</th><th>Serial</th></tr></thead>
               <tbody>
                 {% for m in s.memory.modules %}
                 <tr>
-                  <td class="mono">{{ m.locator }}</td>
+                  <td class="mono">{{ m.locator | e }}</td>
                   <td class="mono">{{ m.size_gb }} GB</td>
-                  <td>{{ m.type }}</td>
-                  <td class="mono">{{ m.speed }}</td>
-                  <td class="mono">{{ m.manufacturer }} {{ m.part_number }}</td>
-                  <td class="mono">{{ m.serial_number }}</td>
+                  <td>{{ m.type | e }}</td>
+                  <td class="mono">{{ m.speed | e }}</td>
+                  <td class="mono">{{ m.manufacturer | e }} {{ m.part_number | e }}</td>
+                  <td class="mono">{{ m.serial_number | e }}</td>
                 </tr>
                 {% endfor %}
                 {% if s.memory.modules | length == 0 %}
-                <tr><td colspan="6" class="mono">{{ s.memory.brands_summary }}</td></tr>
+                <tr><td colspan="6" class="mono">{{ s.memory.brands_summary | e }}</td></tr>
                 {% endif %}
               </tbody>
             </table>
@@ -237,94 +412,244 @@
 
           <div>
             <p class="sub-h">Physical Disks</p>
-            <table>
+            <table class="dtable">
               <thead><tr><th>Dev</th><th>Type</th><th>Size</th><th>Vendor / Model</th><th>Serial</th></tr></thead>
               <tbody>
                 {% for d in s.storage.disks %}
                 <tr>
-                  <td class="mono">/dev/{{ d.name }}</td>
-                  <td>{{ d.media_type }}</td>
+                  <td class="mono">/dev/{{ d.name | e }}</td>
+                  <td>{{ d.media_type | e }} ({{ d.transport | e }})</td>
                   <td class="mono">{{ d.size_gb }} GB</td>
-                  <td class="mono">{{ d.vendor }} {{ d.model }}</td>
-                  <td class="mono">{{ d.serial }}</td>
+                  <td class="mono">{{ d.vendor | e }} {{ d.model | e }}</td>
+                  <td class="mono">{{ d.serial | e }}</td>
                 </tr>
                 {% endfor %}
+                {% if s.storage.disks | length == 0 %}
+                <tr><td colspan="5" class="mono">Tidak ada physical disk terdeteksi.</td></tr>
+                {% endif %}
               </tbody>
             </table>
           </div>
 
           <div>
-            <p class="sub-h">GPU &amp; Network</p>
-            <table>
-              <thead><tr><th>Type</th><th>Device / Interface</th><th>Detail</th></tr></thead>
+            <p class="sub-h">GPU &amp; Network Interfaces</p>
+            <table class="dtable">
+              <thead><tr><th>Kind</th><th>Device / Interface</th><th>Detail</th></tr></thead>
               <tbody>
                 {% for g in s.gpu.devices %}
                 <tr>
-                  <td>{{ g.kind }}</td>
-                  <td class="mono">{{ g.vendor }} {{ g.model }}</td>
-                  <td class="mono">{{ (g.vram_mb ~ ' MB | ') if g.vram_mb else '' }}{{ g.pci_bus_id }}</td>
+                  <td>{{ g.kind | e }}</td>
+                  <td class="mono">{{ g.vendor | e }} {{ g.model | e }}</td>
+                  <td class="mono">{{ (g.vram_mb ~ ' MB | ') if g.vram_mb else '' }}{{ g.pci_bus_id | e }}{% if g.serial and g.serial != '-' %} | SN: {{ g.serial | e }}{% endif %}</td>
                 </tr>
                 {% endfor %}
                 {% for n in s.network.interfaces %}
                 <tr>
-                  <td>NIC</td>
-                  <td class="mono">{{ n.name }} ({{ n.mac }})</td>
-                  <td class="mono">{{ n.ipv4 | join(', ') if n.ipv4 else '-' }} {{ ('| ' ~ n.speed_mbps ~ 'Mb') if n.speed_mbps else '' }}</td>
+                  <td>NIC ({{ n.state | e }})</td>
+                  <td class="mono">{{ n.name | e }} ({{ n.mac | e }})</td>
+                  <td class="mono">{{ n.ipv4 | join(', ') | e if n.ipv4 else '-' }}{{ (' | ' ~ n.speed_mbps ~ 'Mb') if n.speed_mbps else '' }}</td>
                 </tr>
                 {% endfor %}
               </tbody>
             </table>
           </div>
         </div>
+        {% if s.warnings | length > 0 %}
+        <div class="warn-note">Catatan: {{ s.warnings | join('; ') | e }}</div>
+        {% endif %}
       </details>
-    </div>
+    </article>
     {% endif %}
     {% endfor %}
   </div>
+
+  <div class="table-wrap" id="serverTableWrap">
+    <table class="fleet-table">
+      <thead>
+        <tr>
+          <th>Host / IP</th>
+          <th>Hostname</th>
+          <th>Tipe</th>
+          <th>Model &amp; Serial</th>
+          <th>CPU</th>
+          <th>RAM</th>
+          <th>Storage &amp; Mounts (df -h)</th>
+          <th>GPU</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="fleetTableBody">
+        {% for h in ansible_play_hosts_all %}
+        {% set hv = hostvars[h] | default({}) %}
+        {% if hv.server_spec is not defined %}
+        <tr data-host="{{ h | e }}" data-type="unreachable" data-gpu="no">
+          <td class="mono">{{ h | e }}</td>
+          <td>-</td>
+          <td>-</td>
+          <td>-</td>
+          <td>-</td>
+          <td>-</td>
+          <td>-</td>
+          <td>-</td>
+          <td><span class="badge b-bad">UNREACHABLE</span></td>
+        </tr>
+        {% else %}
+        {% set s = hv.server_spec %}
+        {% set stype = s.system.server_type | default('Bare-Metal') %}
+        {% set dtype = 'minipc' if stype == 'Intel NUC' else ('vm' if stype == 'VM' else 'baremetal') %}
+        {% set bcls = 'b-nuc' if dtype == 'minipc' else ('b-vm' if dtype == 'vm' else 'b-bm') %}
+        <tr data-host="{{ h | e }}" data-type="{{ dtype }}" data-gpu="{{ 'yes' if s.gpu.discrete_count > 0 else 'no' }}">
+          <td class="mono"><strong>{{ h | e }}</strong></td>
+          <td><strong>{{ s.system.hostname | e }}</strong><div class="mono" style="color:var(--muted);">{{ s.system.os_pretty | e }}</div></td>
+          <td><span class="badge {{ bcls }}">{{ stype | e }}</span></td>
+          <td>{{ s.system.manufacturer | e }} {{ s.system.product_name | e }}<div class="mono" style="color:var(--muted);">SN: {{ s.system.serial_number | e }}</div></td>
+          <td>{{ s.cpu.model | e }}<div class="mono" style="color:var(--muted);">{{ s.cpu.physical_cores }}C / {{ s.cpu.logical_threads }}T</div></td>
+          <td><strong>{{ s.memory.total_gb }} GB</strong><div class="mono" style="color:var(--muted);">{{ s.memory.brands_summary | e }}</div></td>
+          <td>
+            <strong>{{ s.storage.total_disk_gb }} GB Disk</strong>
+            <div class="mono" style="color:var(--muted);">{{ s.storage.mounts_summary | e }}</div>
+          </td>
+          <td>{{ s.gpu.gpu_summary | e }}</td>
+          <td><span class="badge b-ok">OK</span></td>
+        </tr>
+        {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 
-<script id="csvPayload" type="application/json">{{ csv_text | to_json }}</script>
+<script id="csvPayload" type="application/json">{{ csv_payload | to_json | replace('</', '<\\/') }}</script>
 <script>
 (function() {
   var activeFilter = 'all';
   var buttons = document.querySelectorAll('.fbtn');
+  var kpis = document.querySelectorAll('.kpi.is-click');
   var searchBox = document.getElementById('searchBox');
+  var serverGrid = document.getElementById('serverGrid');
+  var serverTableWrap = document.getElementById('serverTableWrap');
   var cards = document.querySelectorAll('#serverGrid .card');
+  var tableRows = document.querySelectorAll('#fleetTableBody tr');
+  var matchCountEl = document.getElementById('matchCount');
+  var csvCountEl = document.getElementById('csvCount');
+  var emptyStateEl = document.getElementById('emptyState');
+  var viewCardBtn = document.getElementById('viewCardBtn');
+  var viewTableBtn = document.getElementById('viewTableBtn');
+  var payload = JSON.parse(document.getElementById('csvPayload').textContent);
+  var totalHosts = payload.order ? payload.order.length : cards.length;
+
+  function matches(el, q) {
+    var tp = el.getAttribute('data-type');
+    var gpu = el.getAttribute('data-gpu');
+    var txt = el.textContent.toLowerCase();
+    var okFilter = (activeFilter === 'all') ||
+                   (activeFilter === 'baremetal' && tp === 'baremetal') ||
+                   (activeFilter === 'minipc' && tp === 'minipc') ||
+                   (activeFilter === 'vm' && tp === 'vm') ||
+                   (activeFilter === 'gpu' && gpu === 'yes') ||
+                   (activeFilter === 'unreachable' && tp === 'unreachable');
+    var okSearch = !q || txt.indexOf(q) !== -1;
+    return okFilter && okSearch;
+  }
 
   function apply() {
     var q = (searchBox.value || '').toLowerCase().trim();
+    var visibleMap = {};
+    var visibleCount = 0;
+
     cards.forEach(function(c) {
-      var tp = c.getAttribute('data-type');
-      var gpu = c.getAttribute('data-gpu');
-      var txt = c.textContent.toLowerCase();
-      var okFilter = (activeFilter === 'all') ||
-                     (activeFilter === 'baremetal' && tp === 'baremetal') ||
-                     (activeFilter === 'minipc' && tp === 'minipc') ||
-                     (activeFilter === 'gpu' && gpu === 'yes') ||
-                     (activeFilter === 'unreachable' && tp === 'unreachable');
-      var okSearch = !q || txt.indexOf(q) !== -1;
-      c.style.display = (okFilter && okSearch) ? '' : 'none';
+      var show = matches(c, q);
+      c.style.display = show ? '' : 'none';
+      if (show) {
+        visibleMap[c.getAttribute('data-host')] = true;
+        visibleCount++;
+      }
     });
+
+    tableRows.forEach(function(r) {
+      var host = r.getAttribute('data-host');
+      r.style.display = visibleMap[host] ? '' : 'none';
+    });
+
+    matchCountEl.textContent = 'Menampilkan ' + visibleCount + ' dari ' + totalHosts + ' server';
+    csvCountEl.textContent = String(visibleCount);
+    emptyStateEl.classList.toggle('show', visibleCount === 0);
+  }
+
+  function setFilter(nextFilter) {
+    activeFilter = nextFilter;
+    buttons.forEach(function(x) {
+      x.classList.toggle('active', x.getAttribute('data-filter') === nextFilter);
+    });
+    apply();
   }
 
   buttons.forEach(function(b) {
     b.addEventListener('click', function() {
-      buttons.forEach(function(x) { x.classList.remove('active'); });
-      b.classList.add('active');
-      activeFilter = b.getAttribute('data-filter');
-      apply();
+      setFilter(b.getAttribute('data-filter'));
     });
   });
+
+  kpis.forEach(function(k) {
+    k.addEventListener('click', function() {
+      setFilter(k.getAttribute('data-jump'));
+    });
+  });
+
   searchBox.addEventListener('input', apply);
 
-  document.getElementById('dlCsvBtn').addEventListener('click', function() {
-    var csvData = JSON.parse(document.getElementById('csvPayload').textContent);
-    var blob = new Blob([csvData], { type: 'text/csv;charset=utf-8;' });
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'server-specs-{{ report_ts }}.csv';
-    a.click();
+  viewCardBtn.addEventListener('click', function() {
+    viewCardBtn.classList.add('active');
+    viewTableBtn.classList.remove('active');
+    serverGrid.classList.remove('hidden');
+    serverTableWrap.classList.remove('active');
   });
+
+  viewTableBtn.addEventListener('click', function() {
+    viewTableBtn.classList.add('active');
+    viewCardBtn.classList.remove('active');
+    serverGrid.classList.add('hidden');
+    serverTableWrap.classList.add('active');
+  });
+
+  function downloadCsv(hosts, suffix) {
+    var lines = [];
+    if (payload.header) {
+      lines.push(payload.header);
+    }
+    hosts.forEach(function(h) {
+      if (payload.rows && payload.rows[h]) {
+        lines.push(payload.rows[h]);
+      }
+    });
+    var csvString = '\uFEFF' + lines.join('\r\n') + '\r\n';
+    var blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'server-specs-{{ report_ts | e }}' + suffix + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  document.getElementById('dlFilteredCsvBtn').addEventListener('click', function() {
+    var visibleHosts = [];
+    cards.forEach(function(c) {
+      if (c.style.display !== 'none') {
+        visibleHosts.push(c.getAttribute('data-host'));
+      }
+    });
+    var suffix = (visibleHosts.length === totalHosts) ? '' : '-filtered';
+    downloadCsv(visibleHosts, suffix);
+  });
+
+  document.getElementById('dlAllCsvBtn').addEventListener('click', function() {
+    downloadCsv(payload.order || [], '-all');
+  });
+
+  apply();
 })();
 </script>
 </body>

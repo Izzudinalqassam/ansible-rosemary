@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-08 10:26 — Upgrade report HTML-only, 3 kategori server (Bare-Metal/Intel NUC/VM), df -h mounts, & Export CSV
+- **Status:** done
+- **Diubah:** `roles/collect_spec/files/collect_hw_spec.py`, `roles/export_report/tasks/main.yml`, `roles/export_report/templates/{server-specs.html.j2,server-specs.csv.j2}`, `SYSTEM_MAP.md`, `README.md` (hapus `server-specs.md.j2`) — tambah `server_type` 3 kelas (`Bare-Metal`, `Intel NUC`, `VM` + DMI hypervisor fallback), format mount ala `df -h` (`size_h`, `used_h`, `avail_h`, `use_pct_num`), ubah output disk ke 1 file `.html` saja dengan UI Card/Table view, panel `df -h` + progress bar langsung terlihat di tiap card, serta tombol Export CSV (filtered & all) di browser.
+- **Blocker:** none
+- **Last State / Next Step:** Lulus `--syntax-check`, test end-to-end `ansible-playbook` lokal (terbentuk hanya 1 file `.html`, `failed=0`), dan render test 4-host (`Bare-Metal`, `Intel NUC`, `VM`, `UNREACHABLE`, `df -h` & CSV 25 kolom). Siap dijalankan user ke fleet `192.168.103.88` dst.
+
 ## 2026-12-07 19:28 — Fix type str round(1) pada export_report
 - **Status:** done
 - **Diubah:** `roles/export_report/templates/{server-specs.md.j2,server-specs.html.j2}`, `roles/export_report/tasks/main.yml` — tambahkan `| float` sebelum `| round(1)` pada `fleet_total_ram_gb` dan `fleet_total_disk_gb` (karena `set_fact` Ansible menyimpan hasil template sebagai `str`).
