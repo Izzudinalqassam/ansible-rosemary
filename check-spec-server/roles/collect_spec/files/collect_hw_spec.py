@@ -2,8 +2,8 @@
 """
 Tujuan: Mengumpulkan spesifikasi hardware & OS server secara detail dalam format JSON (read-only).
 Caller: roles/collect_spec/tasks/main.yml (via ansible.builtin.script).
-Dependensi: Python 3 stdlib; opsional CLI sistem (dmidecode, lscpu, lsblk, df, lspci, nvidia-smi, ip, systemd-detect-virt).
-Main Functions: collect_system, collect_cpu, collect_memory, collect_storage, collect_gpu, collect_network, main.
+Dependensi: Python 3 stdlib; opsional CLI sistem (dmidecode, lscpu, lsblk, df, free, lspci, nvidia-smi, ip, systemd-detect-virt).
+Main Functions: collect_system, collect_cpu, collect_memory, collect_storage, collect_gpu, collect_network, collect_evidence, main.
 Side Effects: None (read-only).
 """
 
@@ -15,6 +15,7 @@ import shlex
 import socket
 import subprocess
 from collections import Counter
+from datetime import datetime
 
 PLACEHOLDER_STRINGS = {
     "",
@@ -685,15 +686,135 @@ def collect_network():
     }
 
 
+def clip_lines(text, max_lines=45):
+    """Potong output panjang agar HTML tetap ringan namun informatif."""
+    lines = (text or "").splitlines()
+    if len(lines) <= max_lines:
+        return "\n".join(lines).strip()
+    return "\n".join(lines[:max_lines]) + f"\n... ({len(lines) - max_lines} lines omitted)"
+
+
+def collect_evidence(system_info, memory_info=None):
+    """Kumpulkan snapshot output terminal asli (read-only) untuk bukti dokumentasi PDF."""
+    evidence = []
+
+    rc_un, un_out, un_err = run_cmd(["uname", "-a"])
+    id_lines = [
+        un_out if rc_un == 0 and un_out else (un_err or "-"),
+        f"OS          : {system_info.get('os_pretty', '-')}",
+        f"Server Type : {system_info.get('server_type', '-')} ({system_info.get('form_factor', '-')})",
+        f"System DMI  : {system_info.get('manufacturer', '-')} {system_info.get('product_name', '-')} | SN: {system_info.get('serial_number', '-')}",
+        f"Board DMI   : {system_info.get('baseboard_vendor', '-')} {system_info.get('baseboard_product', '-')} | SN: {system_info.get('baseboard_serial', '-')}",
+    ]
+    evidence.append({
+        "title": "System & OS Identity",
+        "cmd": "uname -a && cat /etc/os-release | grep PRETTY_NAME && dmidecode -t system,baseboard",
+        "output": "\n".join(id_lines),
+        "rc": rc_un,
+    })
+
+    rc_cpu, cpu_out, cpu_err = run_cmd(["lscpu"])
+    if rc_cpu == 0 and cpu_out:
+        keep_keys = (
+            "Architecture:", "CPU op-mode(s):", "CPU(s):", "Thread(s) per core:",
+            "Core(s) per socket:", "Socket(s):", "Vendor ID:", "Model name:",
+            "CPU max MHz:", "Virtualization:", "Hypervisor vendor:",
+        )
+        filtered_cpu = [ln for ln in cpu_out.splitlines() if ln.strip().startswith(keep_keys)]
+        cpu_text = "\n".join(filtered_cpu) if filtered_cpu else clip_lines(cpu_out, 20)
+    else:
+        cpu_text = cpu_err or "lscpu tidak tersedia"
+    evidence.append({
+        "title": "CPU Detail (lscpu)",
+        "cmd": "lscpu | grep -E 'Architecture|Model name|Socket|Core|CPU\\(s\\)|Hypervisor'",
+        "output": cpu_text,
+        "rc": rc_cpu,
+    })
+
+    rc_mem, mem_out, mem_err = run_cmd(["free", "-h"])
+    mem_text = clip_lines(mem_out or mem_err or "free tidak tersedia", 12)
+    modules = (memory_info or {}).get("modules") or []
+    if modules:
+        dimm_lines = ["--- DIMM Slots (dmidecode -t memory) ---"]
+        for m in modules[:16]:
+            dimm_lines.append(
+                f"{m.get('locator', '-')}: {m.get('size_gb', '-')}GB {m.get('type', '-')} {m.get('speed', '-')} | {m.get('manufacturer', '-')} ({m.get('part_number', '-')})"
+            )
+        if len(modules) > 16:
+            dimm_lines.append(f"... ({len(modules) - 16} DIMM slots omitted)")
+        mem_text = mem_text + "\n" + "\n".join(dimm_lines)
+    evidence.append({
+        "title": "Memory Usage & DIMM Slots",
+        "cmd": "free -h && dmidecode -t memory | grep -E 'Locator|Size|Type|Speed|Manufacturer'",
+        "output": mem_text,
+        "rc": rc_mem,
+    })
+
+    rc_blk, blk_out, blk_err = run_cmd(["lsblk", "-d", "-o", "NAME,TYPE,SIZE,ROTA,TRAN,MODEL,SERIAL"])
+    if rc_blk != 0:
+        rc_blk, blk_out, blk_err = run_cmd(["lsblk", "-d"])
+    if rc_blk == 0 and blk_out:
+        blk_lines = [
+            ln for idx, ln in enumerate(blk_out.splitlines())
+            if idx == 0 or not re.match(r"^(loop|ram|zram|sr)\d*\b", ln.strip())
+        ]
+        blk_text = clip_lines("\n".join(blk_lines), 30)
+    else:
+        blk_text = blk_err or "lsblk tidak tersedia"
+    evidence.append({
+        "title": "Physical Disks (lsblk)",
+        "cmd": "lsblk -d -o NAME,TYPE,SIZE,ROTA,TRAN,MODEL,SERIAL",
+        "output": blk_text,
+        "rc": rc_blk,
+    })
+
+    rc_df, df_out, df_err = run_cmd(["df", "-hT", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs", "-x", "overlay"])
+    if rc_df != 0:
+        rc_df, df_out, df_err = run_cmd(["df", "-h"])
+    evidence.append({
+        "title": "Storage Mounts (df -h)",
+        "cmd": "df -hT -x tmpfs -x devtmpfs -x squashfs -x overlay",
+        "output": clip_lines(df_out or df_err or "df gagal dijalankan", 30),
+        "rc": rc_df,
+    })
+
+    rc_nv, nv_out, nv_err = run_cmd(["nvidia-smi"])
+    if rc_nv == 0 and nv_out:
+        evidence.append({
+            "title": "NVIDIA GPU (nvidia-smi)",
+            "cmd": "nvidia-smi",
+            "output": clip_lines(nv_out, 45),
+            "rc": 0,
+        })
+    else:
+        rc_pci, pci_out, _ = run_cmd(["lspci"])
+        if rc_pci == 0 and pci_out:
+            vga_lines = [ln for ln in pci_out.splitlines() if re.search(r"vga|3d|display", ln, re.IGNORECASE)]
+            if vga_lines:
+                evidence.append({
+                    "title": "Display / GPU PCI (lspci)",
+                    "cmd": "lspci | grep -iE 'vga|3d|display'",
+                    "output": clip_lines("\n".join(vga_lines), 20),
+                    "rc": 0,
+                })
+
+    return evidence
+
+
 def main():
     warnings = []
+    system_info = collect_system(warnings)
+    memory_info = collect_memory(warnings)
+    collected_at = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z").strip()
     payload = {
-        "system": collect_system(warnings),
+        "collected_at": collected_at,
+        "system": system_info,
         "cpu": collect_cpu(warnings),
-        "memory": collect_memory(warnings),
+        "memory": memory_info,
         "storage": collect_storage(warnings),
         "gpu": collect_gpu(warnings),
         "network": collect_network(),
+        "evidence": collect_evidence(system_info, memory_info),
         "warnings": warnings,
     }
     print(json.dumps(payload))

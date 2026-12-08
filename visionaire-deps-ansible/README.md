@@ -430,7 +430,7 @@ NVIDIA Runtime : ✅ OK
 ====================================================
 ```
 
-Selain output per host, control node juga mencetak ringkasan fleet (`OK / FAILED / UNREACHABLE`) dan menyimpan laporan HTML interaktif di `reports/deps-audit-<timestamp>.html` (lengkap dengan filter `OK / Failed / Unreachable / GPU / CPU-only`, mode Card & Table View, serta tombol **Export CSV**). Jika ada host yang gagal, hanya host tersebut yang dihentikan dan tercatat di `retry/verify-dependencies.retry`.
+Selain output per host, control node juga mencetak ringkasan fleet (`OK / FAILED / UNREACHABLE`) dan menyimpan laporan HTML interaktif di `reports/deps-audit-<timestamp>.html` (lengkap dengan filter `OK / Failed / Unreachable / GPU / CPU-only`, mode Card & Table View, panel **Bukti Terminal / Command Snapshot** seperti `docker --version`, `docker-compose --version`, `nvidia-smi`, `apt-mark showhold`, tombol **Export PDF (Print)** siap dokumentasi klien, serta tombol **Export CSV**). Jika ada host yang gagal, hanya host tersebut yang dihentikan dan tercatat di `retry/verify-dependencies.retry`.
 
 ---
 

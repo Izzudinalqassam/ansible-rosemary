@@ -1,5 +1,17 @@
 # History
 
+## 2026-12-08 11:50 — Hapus URL browser (`127.0.0.1:3007/...`) saat export PDF (`@page margin: 0`)
+- **Status:** done
+- **Diubah:** `roles/verify_deps/templates/deps-audit.html.j2` — set `@page { size: A4 portrait; margin: 0; }` + `.print-shell` table spacer (`10mm` atas/bawah, `11mm` kiri/kanan) agar URL browser, path file, dan timestamp header/footer hilang otomatis saat Save as PDF tanpa mengubah tampilan layar, serta rapikan `<title>`.
+- **Blocker:** none
+- **Last State / Next Step:** `--syntax-check` & uji end-to-end lokal lulus (`@page margin: 0`, `.print-shell`, `.term-window`, CSV 16 kolom OK). Perlu re-run `ansible-playbook playbooks/verify-dependencies.yml` agar `deps-audit-*.html` baru memakai aturan PDF tanpa URL.
+
+## 2026-12-08 11:18 — Tambah Bukti Terminal (Command Snapshot) & Export PDF (`@media print`) di verify-dependencies.yml
+- **Status:** done
+- **Diubah:** `roles/verify_deps/tasks/main.yml`, `roles/verify_deps/templates/deps-audit.html.j2`, `README.md` — capture output raw `python3 --version`, `docker --version` + `systemctl is-active docker` + `DockerRootDir`, `docker-compose --version`, `nvidia-smi` penuh, dan `apt-mark showhold` (`evidence` + `audit_time`), tampilkan di window terminal gelap bergaya screenshot, serta tambah tombol **Buka/Tutup Bukti Terminal**, **Export PDF (Print)**, `@media print` A4, dan auto-expand snapshot saat print.
+- **Blocker:** none
+- **Last State / Next Step:** `verify-dependencies.yml` & `full-deploy.yml` lulus `--syntax-check`, test lokal menghasilkan `deps-audit-*.html` valid (16 kolom CSV, 0 token Jinja), dan synthetic GPU test memverifikasi render tabel ASCII `nvidia-smi`. Siap dipakai untuk dokumentasi PDF instalasi ke user/klien.
+
 ## 2026-12-08 10:58 — Tambah laporan audit HTML interaktif (deps-audit-<ts>.html) + Export CSV pada verify-dependencies.yml
 - **Status:** done
 - **Diubah:** `roles/verify_deps/tasks/main.yml`, `roles/verify_deps/templates/{deps-audit.html.j2,deps-audit.csv.j2}`, `playbooks/verify-dependencies.yml`, `inventory/group_vars/all.yml.example`, `README.md`, `SYSTEM_MAP.md` — kumpulkan fakta terstruktur `verify_audit` (hostname, OS, kernel, GPU model, status Python3/Docker/Service/Data-Root/Compose/NVIDIA Driver/Hold/Runtime/Auto-Reboot) dan hasilkan 1 laporan HTML interaktif `reports/deps-audit-<ts>.html` (Card & Table view, KPI & filter klik, callout remediation host gagal/unreachable, serta tombol Export CSV di browser).

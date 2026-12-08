@@ -1,5 +1,17 @@
 # History
 
+## 2026-12-08 11:50 — Hapus URL browser saat Save PDF (`@page margin: 0`) & perkaya bukti RAM DIMM
+- **Status:** done
+- **Diubah:** `roles/export_report/templates/server-specs.html.j2`, `roles/collect_spec/files/collect_hw_spec.py` — set `@page { size: A4 portrait; margin: 0; }` + `.print-shell` table spacer (margin A4 10mm/11mm tetap rapi tanpa memunculkan URL `127.0.0.1:3007/...` di header/footer PDF), rapikan `<title>`, dan tambahkan ringkasan slot DIMM RAM ke snapshot terminal Memory.
+- **Blocker:** none
+- **Last State / Next Step:** `--syntax-check` & uji end-to-end lokal lulus (`@page margin: 0`, `.print-shell`, `.term-window`, CSV 25 kolom OK). Perlu re-run `ansible-playbook playbooks/check-spec.yml` agar file `.html` baru terbentuk dengan perubahan ini.
+
+## 2026-12-08 11:18 — Tambah Bukti Terminal (Command Snapshot) & Export PDF (`@media print`)
+- **Status:** done
+- **Diubah:** `roles/collect_spec/files/collect_hw_spec.py`, `roles/export_report/templates/server-specs.html.j2`, `README.md` — tambah `collect_evidence()` read-only (`uname`, `lscpu`, `free -h`, `lsblk`, `df -h`, `nvidia-smi`/`lspci`) dengan cap waktu `collected_at`, window terminal gelap bergaya screenshot per server, tombol **Buka/Tutup Bukti Terminal**, tombol **Export PDF (Print)** + stylesheet `@media print` A4, serta hook `beforeprint`/`afterprint` yang otomatis membuka bukti terminal seluruh server yang tampil.
+- **Blocker:** none
+- **Last State / Next Step:** Lulus `--syntax-check`, test `collect_hw_spec.py` & end-to-end `ansible-playbook` lokal (`failed=0`), HTML tervalidasi memuat `@media print`, `term-window`, `free -h`, `df -hT`, `lsblk -d`, dan 0 token Jinja tersisa. Siap dipakai untuk dokumentasi PDF ke klien.
+
 ## 2026-12-08 10:26 — Upgrade report HTML-only, 3 kategori server (Bare-Metal/Intel NUC/VM), df -h mounts, & Export CSV
 - **Status:** done
 - **Diubah:** `roles/collect_spec/files/collect_hw_spec.py`, `roles/export_report/tasks/main.yml`, `roles/export_report/templates/{server-specs.html.j2,server-specs.csv.j2}`, `SYSTEM_MAP.md`, `README.md` (hapus `server-specs.md.j2`) — tambah `server_type` 3 kelas (`Bare-Metal`, `Intel NUC`, `VM` + DMI hypervisor fallback), format mount ala `df -h` (`size_h`, `used_h`, `avail_h`, `use_pct_num`), ubah output disk ke 1 file `.html` saja dengan UI Card/Table view, panel `df -h` + progress bar langsung terlihat di tiap card, serta tombol Export CSV (filtered & all) di browser.

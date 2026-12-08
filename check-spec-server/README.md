@@ -46,4 +46,5 @@ Setiap selesai dijalankan, otomatis terbentuk **1 file HTML** yang mudah dibaca 
   - KPI & filter **3 kategori server** (`All`, `Bare-Metal`, `Intel NUC`, `VM`, `With GPU`, `Unreachable`) + search box.
   - Mode tampilan **Card View** dan **Table View**.
   - Informasi **Storage & Mountpoints (`df -h`)** langsung terlihat di tiap server lengkap dengan `Size / Used / Avail / Use%`.
-  - Tombol **Export CSV** (mengunduh CSV sesuai filter saat ini atau semua server, dengan UTF-8 BOM agar rapi di Excel/Google Sheets).
+  - Panel **Bukti Terminal / Command Snapshot** (`uname -a`, `lscpu`, `free -h`, `lsblk`, `df -h`, `nvidia-smi` / `lspci`) bergaya screenshot terminal gelap.
+  - Tombol **Export PDF (Print)** untuk menyimpan dokumentasi PDF siap kirim ke klien (otomatis membuka seluruh bukti terminal saat dicetak) dan **Export CSV** (UTF-8 BOM untuk Excel/Google Sheets).
