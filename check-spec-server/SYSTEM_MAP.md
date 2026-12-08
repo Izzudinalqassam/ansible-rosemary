@@ -16,5 +16,5 @@ Project Ansible read-only untuk mengaudit dan mendokumentasikan spesifikasi hard
 ## Direktori Penting
 - `inventory/`: `hosts.ini` & `group_vars/all.yml` (gitignored), beserta `*.example`.
 - `roles/collect_spec/files/collect_hw_spec.py`: collector Python3 stdlib stand-alone (read-only).
-- `roles/export_report/templates/`: `server-specs.html.j2` (UI HTML interaktif) & `server-specs.csv.j2` (dirender in-memory ke dalam HTML untuk tombol Export CSV).
+- `roles/export_report/templates/`: `server-specs.html.j2` (shell utama + `{% include %}` ke `partials/{report.css,server-card.html.j2,server-table.html.j2,report.js}`) & `server-specs.csv.j2` (dirender in-memory ke dalam HTML untuk Export CSV).
 - `logs/`, `reports/`, `retry/`: runtime output (gitignored).

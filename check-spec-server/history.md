@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-08 12:26 — Auto-open DETAIL LENGKAP saat PDF, pilih server export (PDF/CSV), & modularisasi HTML partials
+- **Status:** done
+- **Diubah:** `roles/export_report/templates/server-specs.html.j2`, `roles/export_report/templates/partials/{report.css,server-card.html.j2,server-table.html.j2,report.js}`, `SYSTEM_MAP.md`, `README.md` — pecah template ~970 baris menjadi shell 89 baris + 4 partials modular (`partials/`), perbaiki `prepareForPrint()` agar membuka SEMUA `<details>` (`DETAIL LENGKAP` + `BUKTI TERMINAL`) dengan guard `isPrintPrepared`, tambah checkbox pilih server + `Pilih Tampil`/`Reset Pilihan` + tombol `PDF` per kartu untuk export PDF/CSV server tertentu.
+- **Blocker:** none
+- **Last State / Next Step:** `--syntax-check` & uji end-to-end `ansible-playbook` lokal lulus (HTML valid memuat `partials/*`, auto-expand `<details>`, subset print, 30-col CSV; semua file template 58–330 baris). Siap dijalankan ke fleet target.
+
 ## 2026-12-08 12:12 — Tambah screenshot `htop` interaktif langsung di tiap card server & PDF
 - **Status:** done
 - **Diubah:** `roles/collect_spec/files/collect_hw_spec.py`, `roles/export_report/templates/server-specs.html.j2`, `README.md` — ubah `sample_cpu_usage()` ke `sample_cpu_stats()` (agregat + per-core `user/sys/iowait`), tambah `collect_htop_snapshot()` (`Mem` + Buffers/Cache bar, `Swp` bar, `Tasks/Load/Uptime`, dan Top 10 proses via `ps`), serta tampilkan window screenshot `htop` berwarna penuh langsung terlihat di setiap kartu server (otomatis tercetak ke PDF).

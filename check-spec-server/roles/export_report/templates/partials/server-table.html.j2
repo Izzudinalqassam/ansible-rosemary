@@ -1,0 +1,58 @@
+{# =====================================================================
+   Tujuan: Render Table View ringkasan fleet dengan checkbox pilih & tombol PDF per host
+   Caller: templates/server-specs.html.j2
+   ===================================================================== #}
+  <div class="table-wrap" id="serverTableWrap">
+    <table class="fleet-table">
+      <thead>
+        <tr>
+          <th class="no-print">Pilih</th>
+          <th>Host / IP</th>
+          <th>Hostname</th>
+          <th>Tipe</th>
+          <th>Model &amp; Serial</th>
+          <th>CPU</th>
+          <th>RAM</th>
+          <th>Storage &amp; Mounts (df -h)</th>
+          <th>GPU</th>
+          <th>Status</th>
+          <th class="no-print">Aksi</th>
+        </tr>
+      </thead>
+      <tbody id="fleetTableBody">
+        {% for h in ansible_play_hosts_all %}
+        {% set hv = hostvars[h] | default({}) %}
+        {% if hv.server_spec is not defined %}
+        <tr data-host="{{ h | e }}" data-type="unreachable" data-gpu="no">
+          <td class="no-print"><input type="checkbox" class="host-pick" data-host="{{ h | e }}" aria-label="Pilih {{ h | e }}"></td>
+          <td class="mono">{{ h | e }}</td>
+          <td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td>
+          <td><span class="badge b-bad">UNREACHABLE</span></td>
+          <td class="no-print"><button type="button" class="btn-mini" data-print-host="{{ h | e }}" data-print-name="{{ h | e }}">PDF</button></td>
+        </tr>
+        {% else %}
+        {% set s = hv.server_spec %}
+        {% set stype = s.system.server_type | default('Bare-Metal') %}
+        {% set dtype = 'minipc' if stype == 'Intel NUC' else ('vm' if stype == 'VM' else 'baremetal') %}
+        {% set bcls = 'b-nuc' if dtype == 'minipc' else ('b-vm' if dtype == 'vm' else 'b-bm') %}
+        <tr data-host="{{ h | e }}" data-type="{{ dtype }}" data-gpu="{{ 'yes' if s.gpu.discrete_count > 0 else 'no' }}">
+          <td class="no-print"><input type="checkbox" class="host-pick" data-host="{{ h | e }}" aria-label="Pilih {{ s.system.hostname | e }} ({{ h | e }})"></td>
+          <td class="mono"><strong>{{ h | e }}</strong></td>
+          <td><strong>{{ s.system.hostname | e }}</strong><div class="mono" style="color:var(--muted);">{{ s.system.os_pretty | e }}</div></td>
+          <td><span class="badge {{ bcls }}">{{ stype | e }}</span></td>
+          <td>{{ s.system.manufacturer | e }} {{ s.system.product_name | e }}<div class="mono" style="color:var(--muted);">SN: {{ s.system.serial_number | e }}</div></td>
+          <td>{{ s.cpu.model | e }}<div class="mono" style="color:var(--muted);">{{ s.cpu.physical_cores }}C / {{ s.cpu.logical_threads }}T &bull; Usage {{ s.cpu.usage_pct | default(0) }}% (Load {{ s.cpu.load_avg | default('-') | e }})</div></td>
+          <td><strong>{{ s.memory.total_gb }} GB</strong><div class="mono" style="color:var(--muted);">Used {{ s.memory.used_gb | default(0) }} GB ({{ s.memory.usage_pct | default(0) }}%) &bull; {{ s.memory.brands_summary | e }}</div></td>
+          <td>
+            <strong>{{ s.storage.total_disk_gb }} GB Disk</strong>
+            <div class="mono" style="color:var(--muted);">{{ s.storage.mounts_summary | e }}</div>
+          </td>
+          <td>{{ s.gpu.gpu_summary | e }}</td>
+          <td><span class="badge b-ok">OK</span></td>
+          <td class="no-print"><button type="button" class="btn-mini" data-print-host="{{ h | e }}" data-print-name="{{ s.system.hostname | e }}">PDF</button></td>
+        </tr>
+        {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>

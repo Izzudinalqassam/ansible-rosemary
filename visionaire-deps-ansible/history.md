@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-08 12:26 — Tambah pilih server export (PDF/CSV), auto-open bukti saat PDF, & modularisasi HTML partials
+- **Status:** done
+- **Diubah:** `roles/verify_deps/templates/deps-audit.html.j2`, `roles/verify_deps/templates/partials/{report.css,host-card.html.j2,host-table.html.j2,report.js}`, `SYSTEM_MAP.md`, `README.md` — pecah template menjadi shell 88 baris + 4 partials modular (`partials/`, 62–249 baris/file), tambah checkbox pilih server + `Pilih Tampil`/`Reset Pilihan` + tombol `PDF` per host untuk export server tertentu, serta `isPrintPrepared` guard agar semua `<details>` otomatis terbuka saat print.
+- **Blocker:** none
+- **Last State / Next Step:** `--syntax-check` & uji end-to-end lokal lulus (`deps-audit-*.html` tervalidasi dengan `partials/*`, subset print, auto-expand `<details>`, dan 16-col CSV). Siap dijalankan ke fleet target.
+
 ## 2026-12-08 11:50 — Hapus URL browser (`127.0.0.1:3007/...`) saat export PDF (`@page margin: 0`)
 - **Status:** done
 - **Diubah:** `roles/verify_deps/templates/deps-audit.html.j2` — set `@page { size: A4 portrait; margin: 0; }` + `.print-shell` table spacer (`10mm` atas/bawah, `11mm` kiri/kanan) agar URL browser, path file, dan timestamp header/footer hilang otomatis saat Save as PDF tanpa mengubah tampilan layar, serta rapikan `<title>`.

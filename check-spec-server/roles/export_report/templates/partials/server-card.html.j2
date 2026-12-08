@@ -1,0 +1,330 @@
+{# =====================================================================
+   Tujuan: Render Card View detail hardware, htop, df -h, Detail Lengkap & Bukti Terminal per server
+   Caller: templates/server-specs.html.j2
+   ===================================================================== #}
+  <div class="grid" id="serverGrid">
+    {% for h in ansible_play_hosts_all %}
+    {% set hv = hostvars[h] | default({}) %}
+    {% if hv.server_spec is not defined %}
+    <article class="card is-unreach" data-host="{{ h | e }}" data-type="unreachable" data-gpu="no">
+      <div class="card-head">
+        <div class="title-block">
+          <input type="checkbox" class="host-pick no-print" data-host="{{ h | e }}" aria-label="Pilih {{ h | e }}">
+          <span class="host-title">{{ h | e }}</span>
+          <span class="ip-pill">{{ h | e }}</span>
+          <div class="os-line">SSH / sudo gagal diakses saat audit</div>
+        </div>
+        <div class="badges">
+          <button type="button" class="btn-mini no-print" data-print-host="{{ h | e }}" data-print-name="{{ h | e }}">PDF</button>
+          <span class="badge b-bad">UNREACHABLE</span>
+        </div>
+      </div>
+    </article>
+    {% else %}
+    {% set s = hv.server_spec %}
+    {% set stype = s.system.server_type | default('Bare-Metal') %}
+    {% set dtype = 'minipc' if stype == 'Intel NUC' else ('vm' if stype == 'VM' else 'baremetal') %}
+    {% set bcls = 'b-nuc' if dtype == 'minipc' else ('b-vm' if dtype == 'vm' else 'b-bm') %}
+    <article class="card" data-host="{{ h | e }}" data-type="{{ dtype }}" data-gpu="{{ 'yes' if s.gpu.discrete_count > 0 else 'no' }}">
+      <div class="card-head">
+        <div class="title-block">
+          <input type="checkbox" class="host-pick no-print" data-host="{{ h | e }}" aria-label="Pilih {{ s.system.hostname | e }} ({{ h | e }})">
+          <span class="host-title">{{ s.system.hostname | e }}</span>
+          <span class="ip-pill">{{ h | e }}</span>
+          {% if s.network.primary_ips and s.network.primary_ips != '-' and s.network.primary_ips != h %}
+          <span class="mono">IP: {{ s.network.primary_ips | e }}</span>
+          {% endif %}
+          <div class="os-line">{{ s.system.os_pretty | e }} &bull; Kernel {{ s.system.kernel | e }} &bull; Uptime {{ s.system.uptime_human | e }}</div>
+        </div>
+        <div class="badges">
+          <button type="button" class="btn-mini no-print" data-print-host="{{ h | e }}" data-print-name="{{ s.system.hostname | e }}" title="Export PDF khusus server ini">PDF</button>
+          <span class="badge {{ bcls }}">{{ stype | e }}{% if dtype == 'vm' and s.system.virtualization != 'none' %} &bull; {{ s.system.virtualization | e }}{% endif %}</span>
+          {% if s.gpu.discrete_count > 0 %}<span class="badge b-gpu">{{ s.gpu.discrete_count }}x GPU</span>{% endif %}
+          <span class="badge b-ok">OK</span>
+        </div>
+      </div>
+
+      <div class="summary-cols">
+        <div class="kv">
+          <div class="k">System &amp; Serial Number</div>
+          <div class="v">{{ s.system.manufacturer | e }} {{ s.system.product_name | e }}</div>
+          <div class="m">SN: {{ s.system.serial_number | e }} | Board: {{ s.system.baseboard_serial | e }}</div>
+        </div>
+        <div class="kv">
+          <div class="k">CPU &amp; Live Usage</div>
+          <div class="v">{{ s.cpu.model | e }}</div>
+          <div class="m">{{ s.cpu.sockets }} Socket / {{ s.cpu.physical_cores }} Core / {{ s.cpu.logical_threads }} Thread</div>
+          {% set cpu_pct_i = s.cpu.usage_pct_int | default(0) | int %}
+          {% set cpu_bar_cls = 'is-bad' if cpu_pct_i >= 85 else ('is-warn' if cpu_pct_i >= 70 else '') %}
+          <div class="usage-meter">
+            <div class="usage-top">
+              <span><strong>Usage: {{ s.cpu.usage_pct | default(0) }}%</strong></span>
+              <span>Load: {{ s.cpu.load_avg | default('-') | e }}</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill {{ cpu_bar_cls }}" style="width: {{ cpu_pct_i }}%"></div></div>
+          </div>
+        </div>
+        <div class="kv">
+          <div class="k">Memory (RAM) &amp; Live Usage</div>
+          <div class="v">{{ s.memory.total_gb }} GB ({{ s.memory.slots_used }}/{{ s.memory.slots_total }} slot)</div>
+          <div class="m">{{ s.memory.brands_summary | e }}</div>
+          {% set ram_pct_i = s.memory.usage_pct_int | default(0) | int %}
+          {% set ram_bar_cls = 'is-bad' if ram_pct_i >= 85 else ('is-warn' if ram_pct_i >= 70 else '') %}
+          <div class="usage-meter">
+            <div class="usage-top">
+              <span><strong>Used: {{ s.memory.used_gb | default(0) }} / {{ s.memory.total_gb }} GB ({{ s.memory.usage_pct | default(0) }}%)</strong></span>
+              <span>Avail: {{ s.memory.avail_gb | default(0) }} GB</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill {{ ram_bar_cls }}" style="width: {{ ram_pct_i }}%"></div></div>
+            {% if (s.memory.swap_total_gb | default(0) | float) > 0 %}
+            <div class="m">Swap: {{ s.memory.swap_used_gb | default(0) }} / {{ s.memory.swap_total_gb }} GB</div>
+            {% endif %}
+          </div>
+        </div>
+        <div class="kv">
+          <div class="k">GPU</div>
+          <div class="v">{{ s.gpu.gpu_summary | e }}</div>
+          <div class="m">Driver: {{ s.gpu.nvidia_driver_version | e }} | CUDA: {{ s.gpu.cuda_version | e }}</div>
+        </div>
+      </div>
+
+      {% if s.htop is defined %}
+      {% set ht = s.htop %}
+      <div class="htop-window">
+        <div class="term-bar">
+          <div>
+            <span class="term-dots"><span class="term-dot td-r"></span><span class="term-dot td-y"></span><span class="term-dot td-g"></span></span>
+            <span class="term-title">htop &mdash; Live CPU, RAM &amp; Top Processes</span>
+            <span>&bull; root@{{ s.system.hostname | e }} ({{ h | e }}) &bull; {{ s.collected_at | default(report_ts) | e }}</span>
+          </div>
+          <span class="term-rc ok">CPU {{ s.cpu.usage_pct | default(0) }}% &bull; RAM {{ s.memory.usage_pct | default(0) }}%</span>
+        </div>
+        <div class="htop-body">
+          {% if ht.cores | length > 0 %}
+          <div class="htop-cores">
+            {% for c in ht.cores[:32] %}
+            <div class="htop-row">
+              <span class="htop-lbl">{{ c.id }}</span>
+              <div class="htop-track">
+                <div class="htop-seg hs-u" style="width: {{ c.user_pct }}%"></div>
+                <div class="htop-seg hs-s" style="width: {{ c.sys_pct }}%"></div>
+                <div class="htop-seg hs-w" style="width: {{ c.iowait_pct }}%"></div>
+              </div>
+              <span class="htop-pct">{{ '%.1f' | format(c.total_pct | float) }}%</span>
+            </div>
+            {% endfor %}
+          </div>
+          {% if ht.cores | length > 32 %}
+          <div style="color:#94a3b8; margin-bottom:6px;">... +{{ ht.cores | length - 32 }} CPU thread lainnya</div>
+          {% endif %}
+          {% endif %}
+
+          <div class="htop-meta">
+            <div>
+              <div class="htop-row" style="margin-bottom:4px;">
+                <span class="htop-lbl">Mem</span>
+                <div class="htop-track">
+                  <div class="htop-seg hs-u" style="width: {{ ht.mem_used_pct }}%"></div>
+                  <div class="htop-seg hs-b" style="width: {{ ht.mem_buf_pct }}%"></div>
+                  <div class="htop-seg hs-c" style="width: {{ ht.mem_cache_pct }}%"></div>
+                </div>
+                <span class="htop-mval">{{ ht.mem_used_gb }}G/{{ ht.mem_total_gb }}G</span>
+              </div>
+              <div class="htop-row">
+                <span class="htop-lbl">Swp</span>
+                <div class="htop-track"><div class="htop-seg hs-s" style="width: {{ ht.swap_pct }}%"></div></div>
+                <span class="htop-mval">{{ ht.swap_used_gb }}G/{{ ht.swap_total_gb }}G</span>
+              </div>
+            </div>
+            <div class="htop-stat">
+              <span><strong>Tasks:</strong> {{ ht.tasks_total | e }}, {{ ht.tasks_running | e }} running</span>
+              <span><strong>Load average:</strong> {{ ht.load_avg | e }}</span>
+              <span><strong>Uptime:</strong> {{ ht.uptime | e }}</span>
+            </div>
+          </div>
+
+          {% if ht.processes | length > 0 %}
+          <div class="htop-procs-wrap">
+            <table class="htop-procs">
+              <thead>
+                <tr>
+                  <th class="r">PID</th><th>USER</th><th class="r">PRI</th><th class="r">NI</th>
+                  <th class="r">VIRT</th><th class="r">RES</th><th>S</th>
+                  <th class="r">CPU%</th><th class="r">MEM%</th><th class="r">TIME+</th><th>Command</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for p in ht.processes %}
+                <tr>
+                  <td class="r">{{ p.pid | e }}</td><td>{{ p.user | e }}</td>
+                  <td class="r">{{ p.pri | e }}</td><td class="r">{{ p.ni | e }}</td>
+                  <td class="r">{{ p.virt | e }}</td><td class="r">{{ p.res | e }}</td>
+                  <td>{{ p.state | e }}</td><td class="r">{{ p.cpu_pct | e }}</td>
+                  <td class="r">{{ p.mem_pct | e }}</td><td class="r">{{ p.time | e }}</td>
+                  <td class="cmd">{{ p.cmd | e }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% endif %}
+        </div>
+        <div class="htop-legend">
+          <div class="htop-lg-items">
+            <span><span class="htop-lg-dot hs-u"></span>User / Used</span>
+            <span><span class="htop-lg-dot hs-s"></span>Kernel / Swap</span>
+            <span><span class="htop-lg-dot hs-w"></span>I/O Wait</span>
+            <span><span class="htop-lg-dot hs-b"></span>Buffers</span>
+            <span><span class="htop-lg-dot hs-c"></span>Cache</span>
+          </div>
+          <span>Read-only snapshot (htop style)</span>
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="storage-box">
+        <div class="storage-head">
+          <span class="storage-title">Storage &amp; Filesystem Mounts (df -h)</span>
+          <span class="mono"><strong>Total Disk Fisik:</strong> {{ s.storage.total_disk_gb }} GB</span>
+        </div>
+        {% if s.storage.disks | length > 0 %}
+        <div class="disk-chips">
+          {% for d in s.storage.disks %}
+          <span class="disk-chip">/dev/{{ d.name | e }} &bull; {{ d.media_type | e }} &bull; {{ d.size_gb }} GB &bull; {{ d.model | e }}</span>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if s.storage.mounts | length > 0 %}
+        <table class="df-table">
+          <thead>
+            <tr>
+              <th>Mountpoint</th><th>Filesystem</th><th>Type</th>
+              <th class="num">Size</th><th class="num">Used</th><th class="num">Avail</th><th class="pct-cell">Use%</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for m in s.storage.mounts %}
+            {% set pct_val = m.use_pct_num | default(0) | int %}
+            {% set bar_cls = 'is-bad' if pct_val >= 85 else ('is-warn' if pct_val >= 70 else '') %}
+            <tr>
+              <td class="mono"><strong>{{ m.mountpoint | e }}</strong></td>
+              <td class="mono">{{ m.device | e }}</td>
+              <td class="mono">{{ m.fstype | e }}</td>
+              <td class="num">{{ m.size_h | default(m.size_gb ~ 'G') | e }}</td>
+              <td class="num">{{ m.used_h | default(m.used_gb ~ 'G') | e }}</td>
+              <td class="num">{{ m.avail_h | default(m.avail_gb ~ 'G') | e }}</td>
+              <td class="pct-cell">
+                <div class="pct-row">
+                  <div class="bar-track"><div class="bar-fill {{ bar_cls }}" style="width: {{ pct_val }}%"></div></div>
+                  <span class="mono">{{ m.use_pct | e }}</span>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <div class="mono" style="color: var(--muted);">Tidak ada mount filesystem (/dev/*) terdeteksi.</div>
+        {% endif %}
+      </div>
+
+      <details class="detail-panel">
+        <summary>Detail Lengkap (DIMM RAM, Disk Serial, Motherboard/BIOS, GPU &amp; NIC)</summary>
+        <div class="detail-grid">
+          <div>
+            <p class="sub-h">System, Motherboard &amp; BIOS</p>
+            <table class="dtable">
+              <tr><th>Form Factor</th><td class="mono">{{ s.system.form_factor | e }}</td></tr>
+              <tr><th>System UUID</th><td class="mono">{{ s.system.system_uuid | e }}</td></tr>
+              <tr><th>Asset Tag / Chassis</th><td class="mono">{{ s.system.asset_tag | e }} / {{ s.system.chassis_type | e }}</td></tr>
+              <tr><th>Motherboard</th><td class="mono">{{ s.system.baseboard_vendor | e }} {{ s.system.baseboard_product | e }} ({{ s.system.baseboard_serial | e }})</td></tr>
+              <tr><th>BIOS</th><td class="mono">{{ s.system.bios_vendor | e }} {{ s.system.bios_version | e }} ({{ s.system.bios_date | e }})</td></tr>
+            </table>
+          </div>
+          <div>
+            <p class="sub-h">RAM Modules (Per Slot)</p>
+            <table class="dtable">
+              <thead><tr><th>Slot</th><th>Size</th><th>Type</th><th>Speed</th><th>Brand / Part</th><th>Serial</th></tr></thead>
+              <tbody>
+                {% for m in s.memory.modules %}
+                <tr>
+                  <td class="mono">{{ m.locator | e }}</td><td class="mono">{{ m.size_gb }} GB</td>
+                  <td>{{ m.type | e }}</td><td class="mono">{{ m.speed | e }}</td>
+                  <td class="mono">{{ m.manufacturer | e }} {{ m.part_number | e }}</td><td class="mono">{{ m.serial_number | e }}</td>
+                </tr>
+                {% endfor %}
+                {% if s.memory.modules | length == 0 %}
+                <tr><td colspan="6" class="mono">{{ s.memory.brands_summary | e }}</td></tr>
+                {% endif %}
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <p class="sub-h">Physical Disks</p>
+            <table class="dtable">
+              <thead><tr><th>Dev</th><th>Type</th><th>Size</th><th>Vendor / Model</th><th>Serial</th></tr></thead>
+              <tbody>
+                {% for d in s.storage.disks %}
+                <tr>
+                  <td class="mono">/dev/{{ d.name | e }}</td><td>{{ d.media_type | e }} ({{ d.transport | e }})</td>
+                  <td class="mono">{{ d.size_gb }} GB</td><td class="mono">{{ d.vendor | e }} {{ d.model | e }}</td>
+                  <td class="mono">{{ d.serial | e }}</td>
+                </tr>
+                {% endfor %}
+                {% if s.storage.disks | length == 0 %}
+                <tr><td colspan="5" class="mono">Tidak ada physical disk terdeteksi.</td></tr>
+                {% endif %}
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <p class="sub-h">GPU &amp; Network Interfaces</p>
+            <table class="dtable">
+              <thead><tr><th>Kind</th><th>Device / Interface</th><th>Detail</th></tr></thead>
+              <tbody>
+                {% for g in s.gpu.devices %}
+                <tr>
+                  <td>{{ g.kind | e }}</td><td class="mono">{{ g.vendor | e }} {{ g.model | e }}</td>
+                  <td class="mono">{{ (g.vram_mb ~ ' MB | ') if g.vram_mb else '' }}{{ g.pci_bus_id | e }}{% if g.serial and g.serial != '-' %} | SN: {{ g.serial | e }}{% endif %}</td>
+                </tr>
+                {% endfor %}
+                {% for n in s.network.interfaces %}
+                <tr>
+                  <td>NIC ({{ n.state | e }})</td><td class="mono">{{ n.name | e }} ({{ n.mac | e }})</td>
+                  <td class="mono">{{ n.ipv4 | join(', ') | e if n.ipv4 else '-' }}{{ (' | ' ~ n.speed_mbps ~ 'Mb') if n.speed_mbps else '' }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        {% if s.warnings | length > 0 %}
+        <div class="warn-note">Catatan: {{ s.warnings | join('; ') | e }}</div>
+        {% endif %}
+      </details>
+
+      {% if s.evidence is defined and s.evidence | length > 0 %}
+      <details class="term-evidence">
+        <summary>Bukti Terminal / Command Snapshot (Dokumentasi PDF &mdash; {{ s.evidence | length }} Perintah)</summary>
+        <div class="term-grid">
+          {% for ev in s.evidence %}
+          <div class="term-window">
+            <div class="term-bar">
+              <div>
+                <span class="term-dots"><span class="term-dot td-r"></span><span class="term-dot td-y"></span><span class="term-dot td-g"></span></span>
+                <span class="term-title">{{ ev.title | e }}</span>
+                <span>&bull; {{ s.system.hostname | e }} ({{ h | e }}) &bull; {{ s.collected_at | default(report_ts) | e }}</span>
+              </div>
+              <span class="term-rc {{ 'ok' if (ev.rc | default(0) | int) == 0 else 'err' }}">exit {{ ev.rc | default(0) }}</span>
+            </div>
+            <pre class="term-body"><span class="t-prompt">root@{{ s.system.hostname | e }}:~#</span> <span class="t-cmd">{{ ev.cmd | e }}</span>
+{{ ev.output | e }}</pre>
+          </div>
+          {% endfor %}
+        </div>
+      </details>
+      {% endif %}
+    </article>
+    {% endif %}
+    {% endfor %}
+  </div>

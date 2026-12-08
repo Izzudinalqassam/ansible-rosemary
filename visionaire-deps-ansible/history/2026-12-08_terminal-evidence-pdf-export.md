@@ -38,3 +38,9 @@ git checkout -- visionaire-deps-ansible/
 - Set `@page { size: A4 portrait; margin: 0; }` + pembungkus `<table class="print-shell">` (`thead.print-spacer` & `tfoot.print-foot-spacer` tinggi 10mm, padding kiri-kanan 11mm) sehingga URL `127.0.0.1:3007/...`, path file, dan tanggal bawaan browser hilang otomatis saat Save as PDF.
 - Rapikan `<title>` menjadi `VisionAIre-Dependencies-Audit-<ts>` untuk nama file PDF default yang lebih bersih, serta ubah `.card` `@media print` menjadi `break-inside: auto`.
 - Re-verifikasi: `--syntax-check` & test lokal menghasilkan HTML valid dengan `@page margin: 0`, `.print-shell`, `.term-window`, dan 16 kolom CSV.
+
+## Update 12:26 — Pilih Server Export (PDF/CSV), Auto-Open saat PDF, & Modularisasi `partials/`
+- Pecah `deps-audit.html.j2` menjadi shell 88 baris + `partials/{report.css,host-card.html.j2,host-table.html.j2,report.js}` (62–249 baris per file).
+- Tambah checkbox pilih server (`.host-pick` sync Card & Table view), tombol `Pilih Tampil` / `Reset Pilihan`, dan tombol **`PDF`** 1-klik per host (`body.print-subset` menyembunyikan KPI fleet global saat export sebagian/1 host).
+- Guard `isPrintPrepared` pada `prepareForPrint()` agar `beforeprint` tidak menimpa state awal dan semua `<details>` terbuka otomatis di PDF.
+- Verifikasi: `--syntax-check` & end-to-end lokal `ansible-playbook` lulus (0 token Jinja, 16 kolom CSV OK).

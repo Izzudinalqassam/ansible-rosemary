@@ -1,0 +1,62 @@
+{# =====================================================================
+   Tujuan: Render Table View audit matrix dependencies dengan checkbox pilih & tombol PDF per host
+   Caller: templates/deps-audit.html.j2
+   ===================================================================== #}
+  <div class="table-wrap" id="hostTableWrap">
+    <table class="fleet-table">
+      <thead>
+        <tr>
+          <th class="no-print">Pilih</th>
+          <th>Host / Hostname</th>
+          <th>Tipe</th>
+          <th>Status</th>
+          <th>Python3</th>
+          <th>Docker</th>
+          <th>Service</th>
+          <th>Data-Root</th>
+          <th>Compose</th>
+          <th>NVIDIA Driver</th>
+          <th>Hold</th>
+          <th>Runtime</th>
+          <th>Catatan / Failure</th>
+          <th class="no-print">Aksi</th>
+        </tr>
+      </thead>
+      <tbody id="hostTableBody">
+        {% for h in ansible_play_hosts_all %}
+        {% set hv = hostvars[h] | default({}) %}
+        {% if hv.verify_audit is not defined %}
+        <tr data-host="{{ h | e }}" data-status="unreachable" data-nodetype="unreachable">
+          <td class="no-print"><input type="checkbox" class="host-pick" data-host="{{ h | e }}" aria-label="Pilih {{ h | e }}"></td>
+          <td class="mono"><strong>{{ h | e }}</strong><div>-</div></td>
+          <td>-</td>
+          <td><span class="badge b-warn">UNREACHABLE</span></td>
+          <td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td>
+          <td>SSH / sudo gagal diakses</td>
+          <td class="no-print"><button type="button" class="btn-mini" data-print-host="{{ h | e }}" data-print-name="{{ h | e }}">PDF</button></td>
+        </tr>
+        {% else %}
+        {% set a = hv.verify_audit %}
+        {% set st_lower = a.status | lower %}
+        {% set nt_lower = 'gpu' if a.node_type == 'GPU' else 'cpu' %}
+        <tr data-host="{{ h | e }}" data-status="{{ st_lower }}" data-nodetype="{{ nt_lower }}">
+          <td class="no-print"><input type="checkbox" class="host-pick" data-host="{{ h | e }}" aria-label="Pilih {{ a.hostname | e }} ({{ h | e }})"></td>
+          <td class="mono"><strong>{{ h | e }}</strong><div>{{ a.hostname | e }}</div></td>
+          <td><span class="badge {{ 'b-gpu' if nt_lower == 'gpu' else 'b-cpu' }}">{{ a.node_type | e }}{% if nt_lower == 'gpu' %} ({{ a.gpu_count }}){% endif %}</span></td>
+          <td><span class="badge {{ 'b-ok' if st_lower == 'ok' else 'b-bad' }}">{{ a.status | e }}</span></td>
+          <td><span class="pill {{ 'p-pass' if a.python3_ok else 'p-fail' }}">{{ 'PASS' if a.python3_ok else 'FAIL' }}</span></td>
+          <td><span class="pill {{ 'p-pass' if a.docker_ok else 'p-fail' }}">{{ 'PASS' if a.docker_ok else 'FAIL' }}</span><div class="mono">{{ a.docker_ver | e }}</div></td>
+          <td><span class="pill {{ 'p-pass' if a.docker_service_ok else 'p-fail' }}">{{ a.docker_service_state | e }}</span></td>
+          <td class="mono">{{ a.docker_root | e }}</td>
+          <td><span class="pill {{ 'p-pass' if a.compose_ok else 'p-fail' }}">{{ 'PASS' if a.compose_ok else 'FAIL' }}</span><div class="mono">{{ a.compose_ver | e }}</div></td>
+          <td><span class="pill {{ 'p-pass' if a.driver_status == 'ok' else ('p-skip' if a.driver_status == 'skip' else 'p-fail') }}">{{ a.driver_ver | e if a.driver_status == 'ok' else a.driver_status | upper }}</span></td>
+          <td><span class="pill {{ 'p-pass' if a.hold_status == 'held' else ('p-skip' if a.hold_status in ['skip', 'disabled'] else 'p-fail') }}">{{ a.hold_status | e }}</span></td>
+          <td><span class="pill {{ 'p-pass' if a.runtime_status == 'ok' else ('p-skip' if a.runtime_status == 'skip' else 'p-fail') }}">{{ a.runtime_status | upper }}</span></td>
+          <td>{{ a.failures | join('; ') | e if a.failures | length > 0 else '-' }}</td>
+          <td class="no-print"><button type="button" class="btn-mini" data-print-host="{{ h | e }}" data-print-name="{{ a.hostname | e }}">PDF</button></td>
+        </tr>
+        {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>

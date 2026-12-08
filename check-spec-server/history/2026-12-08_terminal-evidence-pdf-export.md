@@ -50,3 +50,9 @@ git checkout -- check-spec-server/
 - Tambah `collect_htop_snapshot()` (100% read-only, tanpa perlu install paket `htop` di server target) untuk menangkap bar per-core CPU, detail bar Memori (Used/Buffers/Cache) & Swap, Tasks/Load/Uptime, dan Top 10 proses (`ps --sort=-%cpu`).
 - Render window screenshot `htop` berwarna penuh (`.htop-window`) langsung terbuka di setiap kartu server agar pemakaian CPU & RAM langsung terlihat di layar maupun di PDF.
 - Verifikasi: `--syntax-check`, uji lokal `ansible-playbook`, dan render test 20-core VM lulus bersih.
+
+## Update 12:26 — Auto-Open DETAIL LENGKAP saat PDF, Pilih Server Export, & Modularisasi `partials/`
+- Pecah `server-specs.html.j2` (~970 baris) menjadi shell 89 baris + `partials/{report.css,server-card.html.j2,server-table.html.j2,report.js}` (58–330 baris per file).
+- Perbaiki `prepareForPrint()` dengan `isPrintPrepared` guard agar membuka **semua** `<details>` (`DETAIL LENGKAP` dan `BUKTI TERMINAL`) pada kartu yang dicetak, lalu mengembalikan statusnya di `afterprint`.
+- Tambah checkbox pilih server (`.host-pick` sync Card & Table view), tombol `Pilih Tampil` / `Reset Pilihan`, dan tombol **`PDF`** 1-klik di setiap server card untuk mencetak atau mengexport CSV server tertentu saja (menyembunyikan KPI fleet total otomatis via `body.print-subset`).
+- Verifikasi: `--syntax-check` & end-to-end lokal `ansible-playbook` lulus (0 token Jinja, 30 kolom CSV OK).

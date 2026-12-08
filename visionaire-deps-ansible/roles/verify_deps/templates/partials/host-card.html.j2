@@ -1,0 +1,132 @@
+{# =====================================================================
+   Tujuan: Render Card View 8-tile status dependencies & Bukti Terminal per server
+   Caller: templates/deps-audit.html.j2
+   ===================================================================== #}
+  <div class="grid" id="hostGrid">
+    {% for h in ansible_play_hosts_all %}
+    {% set hv = hostvars[h] | default({}) %}
+    {% if hv.verify_audit is not defined %}
+    <article class="card" data-host="{{ h | e }}" data-status="unreachable" data-nodetype="unreachable">
+      <div class="card-head">
+        <div class="title-block">
+          <input type="checkbox" class="host-pick no-print" data-host="{{ h | e }}" aria-label="Pilih {{ h | e }}">
+          <span class="host-title">{{ h | e }}</span>
+          <span class="ip-pill">{{ h | e }}</span>
+          <div class="os-line">Host tidak dapat diakses saat audit dependencies</div>
+        </div>
+        <div class="badges">
+          <button type="button" class="btn-mini no-print" data-print-host="{{ h | e }}" data-print-name="{{ h | e }}">PDF</button>
+          <span class="badge b-warn">UNREACHABLE</span>
+        </div>
+      </div>
+      <div class="callout callout-warn">
+        <strong>SSH / sudo gagal diakses.</strong> Cek koneksi jaringan, user SSH, atau password sudo pada <code>inventory/hosts.ini</code> dan <code>inventory/group_vars/all.yml</code>, lalu jalankan ulang:
+        <code>ansible-playbook playbooks/verify-dependencies.yml --limit {{ h | e }}</code>
+      </div>
+    </article>
+    {% else %}
+    {% set a = hv.verify_audit %}
+    {% set st_lower = a.status | lower %}
+    {% set nt_lower = 'gpu' if a.node_type == 'GPU' else 'cpu' %}
+    <article class="card" data-host="{{ h | e }}" data-status="{{ st_lower }}" data-nodetype="{{ nt_lower }}">
+      <div class="card-head">
+        <div class="title-block">
+          <input type="checkbox" class="host-pick no-print" data-host="{{ h | e }}" aria-label="Pilih {{ a.hostname | e }} ({{ h | e }})">
+          <span class="host-title">{{ a.hostname | e }}</span>
+          <span class="ip-pill">{{ h | e }}</span>
+          <div class="os-line">{{ a.os | e }} &bull; Kernel {{ a.kernel | e }} &bull; expect_gpu={{ a.expect_gpu_mode | e }}</div>
+        </div>
+        <div class="badges">
+          <button type="button" class="btn-mini no-print" data-print-host="{{ h | e }}" data-print-name="{{ a.hostname | e }}" title="Export PDF khusus server ini">PDF</button>
+          {% if nt_lower == 'gpu' %}
+          <span class="badge b-gpu">GPU &bull; {{ a.gpu_count }} Unit</span>
+          {% else %}
+          <span class="badge b-cpu">CPU-only</span>
+          {% endif %}
+          {% if a.driver_auto_rebooted %}
+          <span class="badge b-teal">Auto-Rebooted (NVML)</span>
+          {% endif %}
+          <span class="badge {{ 'b-ok' if st_lower == 'ok' else 'b-bad' }}">{{ a.status | e }}</span>
+        </div>
+      </div>
+
+      {% if a.failures | length > 0 %}
+      <div class="callout callout-bad">
+        <strong>Verifikasi Gagal ({{ a.failures | length }} item bermasalah):</strong>
+        <ul>
+          {% for f in a.failures %}
+          <li>{{ f | e }}</li>
+          {% endfor %}
+        </ul>
+        <div>Perbaiki dengan: <code>ansible-playbook playbooks/install-dependencies.yml --limit {{ h | e }}</code> lalu <code>ansible-playbook playbooks/verify-dependencies.yml --limit {{ h | e }}</code></div>
+      </div>
+      {% endif %}
+
+      <div class="checks-grid">
+        <div class="tile {{ '' if a.python3_ok else 'is-fail' }}">
+          <div class="tile-top"><span class="tile-k">Python3</span><span class="pill {{ 'p-pass' if a.python3_ok else 'p-fail' }}">{{ 'PASS' if a.python3_ok else 'FAIL' }}</span></div>
+          <div class="tile-v">{{ a.python3_ver | e if a.python3_ok else 'Tidak ditemukan' }}</div>
+          <div class="tile-m">Required oleh Ansible &amp; tooling</div>
+        </div>
+        <div class="tile {{ '' if a.docker_ok else 'is-fail' }}">
+          <div class="tile-top"><span class="tile-k">Docker Engine</span><span class="pill {{ 'p-pass' if a.docker_ok else 'p-fail' }}">{{ 'PASS' if a.docker_ok else 'FAIL' }}</span></div>
+          <div class="tile-v">{{ a.docker_ver | e if a.docker_ok else 'Tidak terinstall' }}</div>
+          <div class="tile-m">Container runtime</div>
+        </div>
+        <div class="tile {{ '' if a.docker_service_ok else 'is-fail' }}">
+          <div class="tile-top"><span class="tile-k">Docker Service</span><span class="pill {{ 'p-pass' if a.docker_service_ok else 'p-fail' }}">{{ 'PASS' if a.docker_service_ok else 'FAIL' }}</span></div>
+          <div class="tile-v">{{ a.docker_service_state | e }}</div>
+          <div class="tile-m">systemctl is-active docker</div>
+        </div>
+        <div class="tile">
+          <div class="tile-top"><span class="tile-k">Docker Data-Root</span><span class="pill p-info">PATH</span></div>
+          <div class="tile-v mono">{{ a.docker_root | e }}</div>
+          <div class="tile-m">Lokasi storage image &amp; container</div>
+        </div>
+        <div class="tile {{ '' if a.compose_ok else 'is-fail' }}">
+          <div class="tile-top"><span class="tile-k">docker-compose</span><span class="pill {{ 'p-pass' if a.compose_ok else 'p-fail' }}">{{ 'PASS' if a.compose_ok else 'FAIL' }}</span></div>
+          <div class="tile-v">{{ a.compose_ver | e }}</div>
+          <div class="tile-m">Expected: {{ a.compose_expected | e }}</div>
+        </div>
+        <div class="tile {{ 'is-fail' if a.driver_status == 'fail' else '' }}">
+          <div class="tile-top"><span class="tile-k">NVIDIA Driver</span><span class="pill {{ 'p-pass' if a.driver_status == 'ok' else ('p-skip' if a.driver_status == 'skip' else 'p-fail') }}">{{ a.driver_status | upper }}</span></div>
+          <div class="tile-v">{{ 'Skip (CPU-only)' if a.driver_status == 'skip' else (a.driver_ver | e if a.driver_status == 'ok' else 'nvidia-smi error') }}</div>
+          <div class="tile-m">{{ a.gpu_models | e if a.driver_status != 'fail' else a.driver_error | e }}</div>
+        </div>
+        <div class="tile {{ 'is-fail' if a.hold_status == 'not-held' else '' }}">
+          <div class="tile-top"><span class="tile-k">NVIDIA Hold</span><span class="pill {{ 'p-pass' if a.hold_status == 'held' else ('p-skip' if a.hold_status in ['skip', 'disabled'] else 'p-fail') }}">{{ 'PASS' if a.hold_status == 'held' else ('SKIP' if a.hold_status in ['skip', 'disabled'] else 'FAIL') }}</span></div>
+          <div class="tile-v">{{ a.hold_status | e }}</div>
+          <div class="tile-m">{{ a.hold_detail | e if a.hold_detail != '-' else 'Proteksi auto-update apt' }}</div>
+        </div>
+        <div class="tile {{ 'is-fail' if a.runtime_status == 'fail' else '' }}">
+          <div class="tile-top"><span class="tile-k">NVIDIA Runtime</span><span class="pill {{ 'p-pass' if a.runtime_status == 'ok' else ('p-skip' if a.runtime_status == 'skip' else 'p-fail') }}">{{ a.runtime_status | upper }}</span></div>
+          <div class="tile-v">{{ 'Skip (CPU-only)' if a.runtime_status == 'skip' else ('Terdaftar di Docker' if a.runtime_status == 'ok' else 'Tidak terdaftar') }}</div>
+          <div class="tile-m">nvidia-container-toolkit</div>
+        </div>
+      </div>
+
+      {% if a.evidence is defined and a.evidence | length > 0 %}
+      <details class="term-evidence">
+        <summary>Bukti Terminal / Command Snapshot (Dokumentasi PDF &mdash; {{ a.evidence | length }} Perintah)</summary>
+        <div class="term-grid">
+          {% for ev in a.evidence %}
+          <div class="term-window">
+            <div class="term-bar">
+              <div>
+                <span class="term-dots"><span class="term-dot td-r"></span><span class="term-dot td-y"></span><span class="term-dot td-g"></span></span>
+                <span class="term-title">{{ ev.title | e }}</span>
+                <span>&bull; {{ a.hostname | e }} ({{ h | e }}) &bull; {{ a.audit_time | default(report_ts) | e }}</span>
+              </div>
+              <span class="term-rc {{ 'ok' if (ev.rc | default(0) | int) == 0 else 'err' }}">exit {{ ev.rc | default(0) }}</span>
+            </div>
+            <pre class="term-body"><span class="t-prompt">root@{{ a.hostname | e }}:~#</span> <span class="t-cmd">{{ ev.cmd | e }}</span>
+{{ ev.output | e }}</pre>
+          </div>
+          {% endfor %}
+        </div>
+      </details>
+      {% endif %}
+    </article>
+    {% endif %}
+    {% endfor %}
+  </div>
