@@ -4,8 +4,8 @@ Playbook Ansible **read-only** untuk mengaudit spesifikasi hardware & OS secara 
 
 ## Spesifikasi yang Dikumpulkan
 1. **System, Chassis & BIOS:** Hostname, OS, kernel, uptime, klasifikasi 3 tipe (`Bare-Metal` / `Intel NUC` / `VM`) + detail hypervisor (`vmware`, `kvm`, `qemu`, dll.), manufacturer, product name, **System Serial Number**, UUID, asset tag, **Motherboard vendor/model/serial**, dan versi BIOS.
-2. **CPU:** Model CPU, arsitektur, jumlah socket, physical cores, logical threads, dan max MHz.
-3. **RAM (Total & Per-Keping DIMM):** Total GB, jumlah slot terpakai/tersedia, serta detail tiap slot (**kapasitas, merk/manufacturer, tipe DDR4/DDR5, speed MT/s, part number, serial**).
+2. **CPU & Usage:** Model CPU, arsitektur, jumlah socket, physical cores, logical threads, max MHz, **pemakaian CPU live (%)**, dan **load average**.
+3. **RAM (Total, Usage & Per-Keping DIMM):** Total GB, **used / available GB & persentase pemakaian**, swap, jumlah slot terpakai/tersedia, serta detail tiap slot (**kapasitas, merk/manufacturer, tipe DDR4/DDR5, speed MT/s, part number, serial**).
 4. **Storage & Mountpoints (`df -h`):** Daftar disk fisik (`NVMe` / `SSD` / `HDD`, vendor, model, kapasitas GB, transport, **disk serial**), plus tabel partisi/mount ala `df -h` (`Mountpoint`, `Filesystem`, `Type`, `Size`, `Used`, `Avail`, `Use%` + progress bar warna kapasitas).
 5. **GPU:** Deteksi **NVIDIA** (model, VRAM, driver, CUDA, serial/UUID, PCI bus) baik via `nvidia-smi` maupun PCI (`lspci`/sysfs walau driver belum terinstall), **Intel iGPU** (pada Intel NUC), **AMD**, serta menandai **BMC / Onboard VGA** (ASPEED/Matrox).
 6. **Network:** Interface fisik, MAC address, IPv4, speed Mbps, dan status link.
@@ -46,5 +46,5 @@ Setiap selesai dijalankan, otomatis terbentuk **1 file HTML** yang mudah dibaca 
   - KPI & filter **3 kategori server** (`All`, `Bare-Metal`, `Intel NUC`, `VM`, `With GPU`, `Unreachable`) + search box.
   - Mode tampilan **Card View** dan **Table View**.
   - Informasi **Storage & Mountpoints (`df -h`)** langsung terlihat di tiap server lengkap dengan `Size / Used / Avail / Use%`.
-  - Panel **Bukti Terminal / Command Snapshot** (`uname -a`, `lscpu`, `free -h`, `lsblk`, `df -h`, `nvidia-smi` / `lspci`) bergaya screenshot terminal gelap.
+  - Panel **Bukti Terminal / Command Snapshot** (`uname -a`, `uptime && top -bn1`, `lscpu`, `free -h` + DIMM slots, `lsblk`, `df -h`, `nvidia-smi` / `lspci`) bergaya screenshot terminal gelap.
   - Tombol **Export PDF (Print)** untuk menyimpan dokumentasi PDF siap kirim ke klien (otomatis membuka seluruh bukti terminal saat dicetak) dan **Export CSV** (UTF-8 BOM untuk Excel/Google Sheets).

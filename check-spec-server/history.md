@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-08 12:03 — Tambah live CPU & RAM usage (progress bar, CSV 30 kolom, & screenshot `uptime && top -bn1`)
+- **Status:** done
+- **Diubah:** `roles/collect_spec/files/collect_hw_spec.py`, `roles/collect_spec/tasks/main.yml`, `roles/export_report/templates/{server-specs.csv.j2,server-specs.html.j2}`, `README.md` — sampling pemakaian CPU real-time (`/proc/stat` + `/proc/loadavg`) dan RAM/Swap (`/proc/meminfo`: `used_gb`, `avail_gb`, `usage_pct`), tambah snapshot terminal `Live CPU & RAM Usage (uptime & top)` (`uptime && top -bn1 | head -n 15`), tampilkan bar usage CPU & RAM di Card/Table view serta output console Ansible, dan tambah 5 kolom usage ke CSV (30 kolom).
+- **Blocker:** none
+- **Last State / Next Step:** Lulus `--syntax-check` & uji end-to-end lokal (`ok=8, failed=0`, HTML valid dengan `.usage-meter`, `Live CPU & RAM Usage`, `@page margin: 0`, CSV 30 kolom). Siap dijalankan user ke server target.
+
 ## 2026-12-08 11:50 — Hapus URL browser saat Save PDF (`@page margin: 0`) & perkaya bukti RAM DIMM
 - **Status:** done
 - **Diubah:** `roles/export_report/templates/server-specs.html.j2`, `roles/collect_spec/files/collect_hw_spec.py` — set `@page { size: A4 portrait; margin: 0; }` + `.print-shell` table spacer (margin A4 10mm/11mm tetap rapi tanpa memunculkan URL `127.0.0.1:3007/...` di header/footer PDF), rapikan `<title>`, dan tambahkan ringkasan slot DIMM RAM ke snapshot terminal Memory.

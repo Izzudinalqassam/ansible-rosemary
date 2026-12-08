@@ -38,3 +38,9 @@ git checkout -- check-spec-server/
 - Rapikan `<title>` menjadi `Server-Hardware-Spec-Audit-<ts>` dan ubah `.card` `@media print` menjadi `break-inside: auto` agar card panjang mengalir rapi antar halaman.
 - Tambah ringkasan slot DIMM (`dmidecode -t memory`) di snapshot terminal `Memory Usage & DIMM Slots` pada `collect_hw_spec.py`.
 - Re-verifikasi: `--syntax-check` & test lokal menghasilkan HTML valid dengan `@page margin: 0`, `.print-shell`, `.term-window`, dan 25 kolom CSV.
+
+## Update 12:03 — Live CPU & RAM Usage + Snapshot `uptime && top -bn1`
+- Tambah `sample_cpu_usage(0.5)` (`/proc/stat` + `/proc/loadavg`) ke `collect_cpu()` dan `used_gb`, `avail_gb`, `usage_pct`, `swap_total_gb`, `swap_used_gb` (`/proc/meminfo`) ke `collect_memory()`.
+- Tambah snapshot terminal `Live CPU & RAM Usage (uptime & top)` (`uptime && top -bn1 | head -n 15`) ke `collect_evidence()` agar bukti pemakaian CPU & RAM muncul di HTML & PDF.
+- Tampilkan bar pemakaian CPU & RAM (`.usage-meter` hijau/amber/merah) langsung di tile CPU & RAM pada Card View, di Table View, di ringkasan debug Ansible, serta di 5 kolom baru CSV (total 30 kolom).
+- Verifikasi: `--syntax-check` & uji end-to-end lokal lulus (`ok=8, failed=0`, 30 kolom CSV, `.usage-meter` & `uptime && top -bn1` tampil di HTML).

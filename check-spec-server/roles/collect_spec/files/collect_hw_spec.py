@@ -2,7 +2,7 @@
 """
 Tujuan: Mengumpulkan spesifikasi hardware & OS server secara detail dalam format JSON (read-only).
 Caller: roles/collect_spec/tasks/main.yml (via ansible.builtin.script).
-Dependensi: Python 3 stdlib; opsional CLI sistem (dmidecode, lscpu, lsblk, df, free, lspci, nvidia-smi, ip, systemd-detect-virt).
+Dependensi: Python 3 stdlib; opsional CLI sistem (dmidecode, lscpu, lsblk, df, free, top, uptime, lspci, nvidia-smi, ip, systemd-detect-virt).
 Main Functions: collect_system, collect_cpu, collect_memory, collect_storage, collect_gpu, collect_network, collect_evidence, main.
 Side Effects: None (read-only).
 """
@@ -14,6 +14,7 @@ import re
 import shlex
 import socket
 import subprocess
+import time
 from collections import Counter
 from datetime import datetime
 
@@ -226,6 +227,33 @@ def collect_system(warnings):
     }
 
 
+def sample_cpu_usage(interval=0.5):
+    """Hitung persentase pemakaian CPU real-time dari /proc/stat selama interval singkat."""
+    def read_stat():
+        line = read_sysfs("/proc/stat").splitlines()[0] if read_sysfs("/proc/stat") else ""
+        parts = line.split()
+        if len(parts) < 5 or parts[0] != "cpu":
+            return None
+        nums = [int(x) for x in parts[1:]]
+        idle = nums[3] + (nums[4] if len(nums) > 4 else 0)
+        total = sum(nums)
+        return idle, total
+
+    s1 = read_stat()
+    if not s1:
+        return 0.0
+    time.sleep(interval)
+    s2 = read_stat()
+    if not s2:
+        return 0.0
+    total_delta = s2[1] - s1[1]
+    idle_delta = s2[0] - s1[0]
+    if total_delta <= 0:
+        return 0.0
+    pct = 100.0 * (1.0 - (idle_delta / float(total_delta)))
+    return round(max(0.0, min(100.0, pct)), 1)
+
+
 def collect_cpu(warnings):
     model = ""
     vendor = ""
@@ -278,6 +306,11 @@ def collect_cpu(warnings):
         elif physical_cores == 0:
             physical_cores = logical_threads
 
+    usage_pct = sample_cpu_usage(0.5)
+    usage_pct_int = max(0, min(100, int(round(usage_pct))))
+    loadavg_parts = read_sysfs("/proc/loadavg").split()
+    load_avg = ", ".join(loadavg_parts[:3]) if len(loadavg_parts) >= 3 else "-"
+
     return {
         "model": re.sub(r"\s+", " ", model or "-"),
         "vendor": vendor or "-",
@@ -286,6 +319,9 @@ def collect_cpu(warnings):
         "physical_cores": physical_cores,
         "logical_threads": logical_threads,
         "max_mhz": max_mhz or "-",
+        "usage_pct": usage_pct,
+        "usage_pct_int": usage_pct_int,
+        "load_avg": load_avg,
     }
 
 
@@ -303,14 +339,32 @@ def parse_ram_size_gb(raw_size):
 
 
 def collect_memory(warnings):
-    total_gb = 0.0
+    mem_kb = {}
     meminfo = read_sysfs("/proc/meminfo")
     for line in meminfo.splitlines():
-        if line.startswith("MemTotal:"):
-            parts = line.split()
-            if len(parts) >= 2 and parts[1].isdigit():
-                total_gb = round(int(parts[1]) / (1024.0 * 1024.0), 1)
-            break
+        if ":" not in line:
+            continue
+        k, rest = line.split(":", 1)
+        parts = rest.split()
+        if parts and parts[0].isdigit():
+            mem_kb[k.strip()] = int(parts[0])
+
+    total_kb = mem_kb.get("MemTotal", 0)
+    avail_kb = mem_kb.get(
+        "MemAvailable",
+        mem_kb.get("MemFree", 0) + mem_kb.get("Buffers", 0) + mem_kb.get("Cached", 0),
+    )
+    used_kb = max(total_kb - avail_kb, 0)
+    total_gb = round(total_kb / (1024.0 * 1024.0), 1)
+    used_gb = round(used_kb / (1024.0 * 1024.0), 1)
+    avail_gb = round(avail_kb / (1024.0 * 1024.0), 1)
+    usage_pct = round((used_kb / float(total_kb)) * 100.0, 1) if total_kb > 0 else 0.0
+    usage_pct_int = max(0, min(100, int(round(usage_pct))))
+
+    swap_total_kb = mem_kb.get("SwapTotal", 0)
+    swap_free_kb = mem_kb.get("SwapFree", 0)
+    swap_total_gb = round(swap_total_kb / (1024.0 * 1024.0), 1)
+    swap_used_gb = round(max(swap_total_kb - swap_free_kb, 0) / (1024.0 * 1024.0), 1)
 
     slots_total = 0
     modules = []
@@ -354,6 +408,12 @@ def collect_memory(warnings):
 
     return {
         "total_gb": total_gb,
+        "used_gb": used_gb,
+        "avail_gb": avail_gb,
+        "usage_pct": usage_pct,
+        "usage_pct_int": usage_pct_int,
+        "swap_total_gb": swap_total_gb,
+        "swap_used_gb": swap_used_gb,
         "slots_total": slots_total,
         "slots_used": slots_used,
         "slots_free": slots_free,
@@ -711,6 +771,26 @@ def collect_evidence(system_info, memory_info=None):
         "cmd": "uname -a && cat /etc/os-release | grep PRETTY_NAME && dmidecode -t system,baseboard",
         "output": "\n".join(id_lines),
         "rc": rc_un,
+    })
+
+    rc_up, up_out, up_err = run_cmd(["uptime"])
+    rc_top, top_out, top_err = run_cmd(["top", "-bn1"])
+    usage_lines = []
+    if up_out:
+        usage_lines.append(up_out)
+    elif up_err:
+        usage_lines.append(up_err)
+    if rc_top == 0 and top_out:
+        usage_lines.append(clip_lines(top_out, 15))
+    else:
+        _, fh_out, _ = run_cmd(["free", "-h"])
+        if fh_out:
+            usage_lines.append(fh_out)
+    evidence.append({
+        "title": "Live CPU & RAM Usage (uptime & top)",
+        "cmd": "uptime && top -bn1 | head -n 15",
+        "output": "\n".join(usage_lines).strip() or "-",
+        "rc": 0 if (rc_up == 0 or rc_top == 0) else rc_top,
     })
 
     rc_cpu, cpu_out, cpu_err = run_cmd(["lscpu"])
