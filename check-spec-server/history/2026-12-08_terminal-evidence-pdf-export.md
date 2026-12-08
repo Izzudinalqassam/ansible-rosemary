@@ -44,3 +44,9 @@ git checkout -- check-spec-server/
 - Tambah snapshot terminal `Live CPU & RAM Usage (uptime & top)` (`uptime && top -bn1 | head -n 15`) ke `collect_evidence()` agar bukti pemakaian CPU & RAM muncul di HTML & PDF.
 - Tampilkan bar pemakaian CPU & RAM (`.usage-meter` hijau/amber/merah) langsung di tile CPU & RAM pada Card View, di Table View, di ringkasan debug Ansible, serta di 5 kolom baru CSV (total 30 kolom).
 - Verifikasi: `--syntax-check` & uji end-to-end lokal lulus (`ok=8, failed=0`, 30 kolom CSV, `.usage-meter` & `uptime && top -bn1` tampil di HTML).
+
+## Update 12:12 — Screenshot `htop` Langsung Terlihat di Kartu Server & PDF
+- Upgrade `sample_cpu_stats(0.5)` untuk mengumpulkan pemakaian CPU agregat & per-core (`user`, `sys`, `iowait`, `total`) dari `/proc/stat`.
+- Tambah `collect_htop_snapshot()` (100% read-only, tanpa perlu install paket `htop` di server target) untuk menangkap bar per-core CPU, detail bar Memori (Used/Buffers/Cache) & Swap, Tasks/Load/Uptime, dan Top 10 proses (`ps --sort=-%cpu`).
+- Render window screenshot `htop` berwarna penuh (`.htop-window`) langsung terbuka di setiap kartu server agar pemakaian CPU & RAM langsung terlihat di layar maupun di PDF.
+- Verifikasi: `--syntax-check`, uji lokal `ansible-playbook`, dan render test 20-core VM lulus bersih.

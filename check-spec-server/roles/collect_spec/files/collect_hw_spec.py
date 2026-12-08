@@ -2,8 +2,8 @@
 """
 Tujuan: Mengumpulkan spesifikasi hardware & OS server secara detail dalam format JSON (read-only).
 Caller: roles/collect_spec/tasks/main.yml (via ansible.builtin.script).
-Dependensi: Python 3 stdlib; opsional CLI sistem (dmidecode, lscpu, lsblk, df, free, top, uptime, lspci, nvidia-smi, ip, systemd-detect-virt).
-Main Functions: collect_system, collect_cpu, collect_memory, collect_storage, collect_gpu, collect_network, collect_evidence, main.
+Dependensi: Python 3 stdlib; opsional CLI sistem (dmidecode, lscpu, lsblk, df, free, ps, lspci, nvidia-smi, ip, systemd-detect-virt).
+Main Functions: collect_system, sample_cpu_stats, collect_cpu, collect_memory, collect_storage, collect_gpu, collect_network, collect_htop_snapshot, collect_evidence, main.
 Side Effects: None (read-only).
 """
 
@@ -227,31 +227,53 @@ def collect_system(warnings):
     }
 
 
-def sample_cpu_usage(interval=0.5):
-    """Hitung persentase pemakaian CPU real-time dari /proc/stat selama interval singkat."""
-    def read_stat():
-        line = read_sysfs("/proc/stat").splitlines()[0] if read_sysfs("/proc/stat") else ""
-        parts = line.split()
-        if len(parts) < 5 or parts[0] != "cpu":
-            return None
-        nums = [int(x) for x in parts[1:]]
-        idle = nums[3] + (nums[4] if len(nums) > 4 else 0)
-        total = sum(nums)
-        return idle, total
+def sample_cpu_stats(interval=0.5):
+    """Ambil pemakaian CPU agregat & per-core (user, sys, iowait, total) dari /proc/stat."""
+    def read_all():
+        out = {}
+        raw = read_sysfs("/proc/stat")
+        for line in raw.splitlines():
+            m = re.match(r"^(cpu\d*)\s+(.+)$", line)
+            if not m:
+                continue
+            nums = [int(x) for x in m.group(2).split() if x.isdigit()]
+            if len(nums) < 4:
+                continue
+            user = nums[0] + (nums[1] if len(nums) > 1 else 0)
+            sys_t = nums[2] + (nums[5] if len(nums) > 5 else 0) + (nums[6] if len(nums) > 6 else 0) + (nums[7] if len(nums) > 7 else 0)
+            idle = nums[3]
+            iowait = nums[4] if len(nums) > 4 else 0
+            total = sum(nums)
+            out[m.group(1)] = (user, sys_t, iowait, idle, total)
+        return out
 
-    s1 = read_stat()
-    if not s1:
-        return 0.0
+    def calc_pcts(a, b):
+        td = b[4] - a[4]
+        if td <= 0:
+            return {"user_pct": 0.0, "sys_pct": 0.0, "iowait_pct": 0.0, "total_pct": 0.0}
+        du = max(0, b[0] - a[0])
+        ds = max(0, b[1] - a[1])
+        dw = max(0, b[2] - a[2])
+        di = max(0, b[3] - a[3])
+        up = round(min(100.0, 100.0 * du / float(td)), 1)
+        sp = round(min(100.0 - up, 100.0 * ds / float(td)), 1)
+        wp = round(min(100.0 - up - sp, 100.0 * dw / float(td)), 1)
+        tp = round(max(0.0, min(100.0, 100.0 * (1.0 - ((di + dw) / float(td))))), 1)
+        return {"user_pct": up, "sys_pct": sp, "iowait_pct": wp, "total_pct": tp}
+
+    s1 = read_all()
+    if "cpu" not in s1:
+        return {"user_pct": 0.0, "sys_pct": 0.0, "iowait_pct": 0.0, "total_pct": 0.0}, []
     time.sleep(interval)
-    s2 = read_stat()
-    if not s2:
-        return 0.0
-    total_delta = s2[1] - s1[1]
-    idle_delta = s2[0] - s1[0]
-    if total_delta <= 0:
-        return 0.0
-    pct = 100.0 * (1.0 - (idle_delta / float(total_delta)))
-    return round(max(0.0, min(100.0, pct)), 1)
+    s2 = read_all()
+    agg = calc_pcts(s1["cpu"], s2.get("cpu", s1["cpu"]))
+    cores = []
+    core_keys = sorted((k for k in s1 if k != "cpu" and k in s2), key=lambda k: int(k[3:]))
+    for idx, k in enumerate(core_keys):
+        p = calc_pcts(s1[k], s2[k])
+        p["id"] = idx
+        cores.append(p)
+    return agg, cores
 
 
 def collect_cpu(warnings):
@@ -306,7 +328,8 @@ def collect_cpu(warnings):
         elif physical_cores == 0:
             physical_cores = logical_threads
 
-    usage_pct = sample_cpu_usage(0.5)
+    agg_usage, per_core = sample_cpu_stats(0.5)
+    usage_pct = agg_usage["total_pct"]
     usage_pct_int = max(0, min(100, int(round(usage_pct))))
     loadavg_parts = read_sysfs("/proc/loadavg").split()
     load_avg = ", ".join(loadavg_parts[:3]) if len(loadavg_parts) >= 3 else "-"
@@ -321,8 +344,11 @@ def collect_cpu(warnings):
         "max_mhz": max_mhz or "-",
         "usage_pct": usage_pct,
         "usage_pct_int": usage_pct_int,
+        "user_pct": agg_usage["user_pct"],
+        "sys_pct": agg_usage["sys_pct"],
+        "iowait_pct": agg_usage["iowait_pct"],
         "load_avg": load_avg,
-    }
+    }, per_core
 
 
 def parse_ram_size_gb(raw_size):
@@ -364,7 +390,13 @@ def collect_memory(warnings):
     swap_total_kb = mem_kb.get("SwapTotal", 0)
     swap_free_kb = mem_kb.get("SwapFree", 0)
     swap_total_gb = round(swap_total_kb / (1024.0 * 1024.0), 1)
-    swap_used_gb = round(max(swap_total_kb - swap_free_kb, 0) / (1024.0 * 1024.0), 1)
+    swap_used_kb = max(swap_total_kb - swap_free_kb, 0)
+    swap_used_gb = round(swap_used_kb / (1024.0 * 1024.0), 1)
+    buffers_kb = mem_kb.get("Buffers", 0)
+    cached_kb = mem_kb.get("Cached", 0) + mem_kb.get("SReclaimable", 0)
+    buf_pct = round(min(100.0 - usage_pct, (buffers_kb / float(total_kb)) * 100.0), 1) if total_kb > 0 else 0.0
+    cache_pct = round(min(100.0 - usage_pct - buf_pct, (cached_kb / float(total_kb)) * 100.0), 1) if total_kb > 0 else 0.0
+    swap_pct = round((swap_used_kb / float(swap_total_kb)) * 100.0, 1) if swap_total_kb > 0 else 0.0
 
     slots_total = 0
     modules = []
@@ -412,8 +444,11 @@ def collect_memory(warnings):
         "avail_gb": avail_gb,
         "usage_pct": usage_pct,
         "usage_pct_int": usage_pct_int,
+        "buf_pct": max(0.0, buf_pct),
+        "cache_pct": max(0.0, cache_pct),
         "swap_total_gb": swap_total_gb,
         "swap_used_gb": swap_used_gb,
+        "swap_pct": max(0.0, min(100.0, swap_pct)),
         "slots_total": slots_total,
         "slots_used": slots_used,
         "slots_free": slots_free,
@@ -754,6 +789,76 @@ def clip_lines(text, max_lines=45):
     return "\n".join(lines[:max_lines]) + f"\n... ({len(lines) - max_lines} lines omitted)"
 
 
+def fmt_kb_h(kb_val):
+    """Format KB dari output ps menjadi human readable ala htop (e.g. 1.4G, 248M, 960K)."""
+    try:
+        kb = int(kb_val)
+    except (ValueError, TypeError):
+        return "-"
+    if kb >= 1024 * 1024:
+        return f"{kb / (1024.0 * 1024.0):.1f}G"
+    if kb >= 1024:
+        return f"{int(round(kb / 1024.0))}M"
+    return f"{kb}K"
+
+
+def collect_htop_snapshot(cpu_info, per_core, memory_info, system_info):
+    """Susun snapshot mirip htop (per-core CPU, Mem/Swap bar, Tasks/Load, & Top 10 proses)."""
+    load_raw = read_sysfs("/proc/loadavg").split()
+    load_spaces = " ".join(load_raw[:3]) if len(load_raw) >= 3 else "-"
+    tasks_running, tasks_total = "-", "-"
+    if len(load_raw) >= 4 and "/" in load_raw[3]:
+        r, t = load_raw[3].split("/", 1)
+        tasks_running, tasks_total = r, t
+
+    processes = []
+    rc_ps, ps_out, _ = run_cmd([
+        "ps", "-eo", "pid,user:12,pri,ni,vsz,rss,stat,%cpu,%mem,cputime,args", "--sort=-%cpu"
+    ])
+    if rc_ps == 0 and ps_out:
+        for line in ps_out.splitlines()[1:]:
+            parts = line.split(None, 10)
+            if len(parts) < 11:
+                continue
+            cmd = parts[10].strip()
+            if "collect_hw_spec.py" in cmd or cmd.startswith("ps -eo "):
+                continue
+            if len(cmd) > 68:
+                cmd = cmd[:65] + "..."
+            processes.append({
+                "pid": parts[0],
+                "user": parts[1],
+                "pri": parts[2],
+                "ni": parts[3],
+                "virt": fmt_kb_h(parts[4]),
+                "res": fmt_kb_h(parts[5]),
+                "state": parts[6][:1],
+                "cpu_pct": parts[7],
+                "mem_pct": parts[8],
+                "time": parts[9],
+                "cmd": cmd,
+            })
+            if len(processes) >= 10:
+                break
+
+    return {
+        "cores": per_core,
+        "tasks_total": tasks_total,
+        "tasks_running": tasks_running,
+        "load_avg": load_spaces,
+        "uptime": system_info.get("uptime_human", "-"),
+        "mem_used_gb": memory_info.get("used_gb", 0.0),
+        "mem_total_gb": memory_info.get("total_gb", 0.0),
+        "mem_used_pct": memory_info.get("usage_pct_int", 0),
+        "mem_buf_pct": memory_info.get("buf_pct", 0.0),
+        "mem_cache_pct": memory_info.get("cache_pct", 0.0),
+        "swap_used_gb": memory_info.get("swap_used_gb", 0.0),
+        "swap_total_gb": memory_info.get("swap_total_gb", 0.0),
+        "swap_pct": memory_info.get("swap_pct", 0.0),
+        "processes": processes,
+    }
+
+
 def collect_evidence(system_info, memory_info=None):
     """Kumpulkan snapshot output terminal asli (read-only) untuk bukti dokumentasi PDF."""
     evidence = []
@@ -771,26 +876,6 @@ def collect_evidence(system_info, memory_info=None):
         "cmd": "uname -a && cat /etc/os-release | grep PRETTY_NAME && dmidecode -t system,baseboard",
         "output": "\n".join(id_lines),
         "rc": rc_un,
-    })
-
-    rc_up, up_out, up_err = run_cmd(["uptime"])
-    rc_top, top_out, top_err = run_cmd(["top", "-bn1"])
-    usage_lines = []
-    if up_out:
-        usage_lines.append(up_out)
-    elif up_err:
-        usage_lines.append(up_err)
-    if rc_top == 0 and top_out:
-        usage_lines.append(clip_lines(top_out, 15))
-    else:
-        _, fh_out, _ = run_cmd(["free", "-h"])
-        if fh_out:
-            usage_lines.append(fh_out)
-    evidence.append({
-        "title": "Live CPU & RAM Usage (uptime & top)",
-        "cmd": "uptime && top -bn1 | head -n 15",
-        "output": "\n".join(usage_lines).strip() or "-",
-        "rc": 0 if (rc_up == 0 or rc_top == 0) else rc_top,
     })
 
     rc_cpu, cpu_out, cpu_err = run_cmd(["lscpu"])
@@ -884,16 +969,18 @@ def collect_evidence(system_info, memory_info=None):
 def main():
     warnings = []
     system_info = collect_system(warnings)
+    cpu_info, per_core = collect_cpu(warnings)
     memory_info = collect_memory(warnings)
     collected_at = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z").strip()
     payload = {
         "collected_at": collected_at,
         "system": system_info,
-        "cpu": collect_cpu(warnings),
+        "cpu": cpu_info,
         "memory": memory_info,
         "storage": collect_storage(warnings),
         "gpu": collect_gpu(warnings),
         "network": collect_network(),
+        "htop": collect_htop_snapshot(cpu_info, per_core, memory_info, system_info),
         "evidence": collect_evidence(system_info, memory_info),
         "warnings": warnings,
     }

@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-08 12:12 — Tambah screenshot `htop` interaktif langsung di tiap card server & PDF
+- **Status:** done
+- **Diubah:** `roles/collect_spec/files/collect_hw_spec.py`, `roles/export_report/templates/server-specs.html.j2`, `README.md` — ubah `sample_cpu_usage()` ke `sample_cpu_stats()` (agregat + per-core `user/sys/iowait`), tambah `collect_htop_snapshot()` (`Mem` + Buffers/Cache bar, `Swp` bar, `Tasks/Load/Uptime`, dan Top 10 proses via `ps`), serta tampilkan window screenshot `htop` berwarna penuh langsung terlihat di setiap kartu server (otomatis tercetak ke PDF).
+- **Blocker:** none
+- **Last State / Next Step:** `--syntax-check`, uji end-to-end lokal, dan render test 20-core VM lulus (`htop-window`, `htop-cores`, `htop-procs`, CSV 30 kolom, `@page margin: 0` OK). Siap dijalankan ulang user ke server target.
+
 ## 2026-12-08 12:03 — Tambah live CPU & RAM usage (progress bar, CSV 30 kolom, & screenshot `uptime && top -bn1`)
 - **Status:** done
 - **Diubah:** `roles/collect_spec/files/collect_hw_spec.py`, `roles/collect_spec/tasks/main.yml`, `roles/export_report/templates/{server-specs.csv.j2,server-specs.html.j2}`, `README.md` — sampling pemakaian CPU real-time (`/proc/stat` + `/proc/loadavg`) dan RAM/Swap (`/proc/meminfo`: `used_gb`, `avail_gb`, `usage_pct`), tambah snapshot terminal `Live CPU & RAM Usage (uptime & top)` (`uptime && top -bn1 | head -n 15`), tampilkan bar usage CPU & RAM di Card/Table view serta output console Ansible, dan tambah 5 kolom usage ke CSV (30 kolom).

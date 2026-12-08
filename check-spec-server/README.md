@@ -46,5 +46,6 @@ Setiap selesai dijalankan, otomatis terbentuk **1 file HTML** yang mudah dibaca 
   - KPI & filter **3 kategori server** (`All`, `Bare-Metal`, `Intel NUC`, `VM`, `With GPU`, `Unreachable`) + search box.
   - Mode tampilan **Card View** dan **Table View**.
   - Informasi **Storage & Mountpoints (`df -h`)** langsung terlihat di tiap server lengkap dengan `Size / Used / Avail / Use%`.
-  - Panel **Bukti Terminal / Command Snapshot** (`uname -a`, `uptime && top -bn1`, `lscpu`, `free -h` + DIMM slots, `lsblk`, `df -h`, `nvidia-smi` / `lspci`) bergaya screenshot terminal gelap.
+  - Panel **`htop` Live CPU, RAM & Top Processes** bergaya screenshot `htop` (meter per-core CPU user/sys/iowait, Mem/Swap bar, Tasks/Load, dan Top 10 proses) tampil langsung di tiap kartu server & PDF.
+  - Panel **Bukti Terminal / Command Snapshot** (`uname -a`, `lscpu`, `free -h` + DIMM slots, `lsblk`, `df -h`, `nvidia-smi` / `lspci`) bergaya screenshot terminal gelap.
   - Tombol **Export PDF (Print)** untuk menyimpan dokumentasi PDF siap kirim ke klien (otomatis membuka seluruh bukti terminal saat dicetak) dan **Export CSV** (UTF-8 BOM untuk Excel/Google Sheets).

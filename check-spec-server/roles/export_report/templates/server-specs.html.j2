@@ -246,6 +246,58 @@
   .t-prompt { color: #4ade80; font-weight: 700; }
   .t-cmd { color: #f8fafc; font-weight: 600; }
 
+  .htop-window {
+    background: #101216; border: 1px solid #2e343d; border-radius: 7px; overflow: hidden;
+    color: #e2e8f0; margin-bottom: 10px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  }
+  .htop-body { padding: 10px 12px; font-family: var(--mono); font-size: 11px; line-height: 1.35; }
+  .htop-cores {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px 16px; margin-bottom: 8px;
+  }
+  @media (max-width: 680px) { .htop-cores { grid-template-columns: 1fr; } }
+  .htop-row { display: flex; align-items: center; gap: 6px; }
+  .htop-lbl { color: #38bdf8; font-weight: 700; min-width: 26px; text-align: right; }
+  .htop-track {
+    flex: 1; height: 9px; background: #1e232b; border: 1px solid #2d3540;
+    border-radius: 2px; overflow: hidden; display: flex;
+  }
+  .htop-seg { height: 100%; }
+  .hs-u { background: #4ade80; }
+  .hs-s { background: #f87171; }
+  .hs-w { background: #38bdf8; }
+  .hs-b { background: #60a5fa; }
+  .hs-c { background: #f59e0b; }
+  .htop-pct { min-width: 44px; text-align: right; color: #cbd5e1; font-weight: 600; }
+  .htop-meta {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 16px; padding: 6px 0 8px; border-top: 1px dashed #2d3540; margin-bottom: 6px;
+  }
+  @media (max-width: 680px) { .htop-meta { grid-template-columns: 1fr; } }
+  .htop-mval { min-width: 92px; text-align: right; color: #f8fafc; font-weight: 600; white-space: nowrap; }
+  .htop-stat { color: #cbd5e1; font-size: 11px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+  .htop-stat strong { color: #38bdf8; }
+  .htop-procs-wrap { overflow-x: auto; }
+  .htop-procs { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 10.5px; background: #101216; }
+  .htop-procs th {
+    background: #2dd4bf; color: #090d11; font-weight: 700; text-align: left;
+    padding: 3px 6px; border: none; text-transform: none; font-size: 10.5px; white-space: nowrap;
+  }
+  .htop-procs td {
+    padding: 2px 6px; border-bottom: 1px solid #1c2128; color: #e2e8f0;
+    white-space: nowrap; background: transparent;
+  }
+  .htop-procs tr:first-child td { color: #f8fafc; font-weight: 600; }
+  .htop-procs .r { text-align: right; }
+  .htop-procs .cmd { white-space: normal; word-break: break-all; max-width: 420px; color: #cbd5e1; }
+  .htop-legend {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+    background: #171a20; border-top: 1px solid #2d3540; padding: 4px 10px;
+    font-family: var(--mono); font-size: 10px; color: #94a3b8;
+  }
+  .htop-lg-items { display: flex; flex-wrap: wrap; gap: 10px; }
+  .htop-lg-dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 4px; }
+
   .print-shell, .print-shell > tbody, .print-shell > tbody > tr, .print-shell > tbody > tr > td {
     display: block; width: 100%; border: 0; padding: 0; margin: 0;
   }
@@ -270,9 +322,13 @@
     .table-wrap { display: none !important; }
     .kpis { grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
     .card { break-inside: auto; page-break-inside: auto; padding: 12px; margin-bottom: 10px; }
-    .card-head, .kpi, .kv, .storage-box, .term-window { break-inside: avoid; page-break-inside: avoid; }
+    .card-head, .kpi, .kv, .storage-box, .term-window, .htop-window { break-inside: avoid; page-break-inside: avoid; }
     .term-grid { grid-template-columns: 1fr; gap: 8px; }
     .term-body { font-size: 9.5px; line-height: 1.35; white-space: pre-wrap; word-break: break-word; overflow: visible; }
+    .htop-body { padding: 8px 10px; font-size: 9.5px; }
+    .htop-cores { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 12px; }
+    .htop-procs { font-size: 9px; }
+    .htop-procs-wrap { overflow: visible; }
   }
 </style>
 </head>
@@ -407,6 +463,115 @@
           <div class="m">Driver: {{ s.gpu.nvidia_driver_version | e }} | CUDA: {{ s.gpu.cuda_version | e }}</div>
         </div>
       </div>
+
+      {% if s.htop is defined %}
+      {% set ht = s.htop %}
+      <div class="htop-window">
+        <div class="term-bar">
+          <div>
+            <span class="term-dots"><span class="term-dot td-r"></span><span class="term-dot td-y"></span><span class="term-dot td-g"></span></span>
+            <span class="term-title">htop &mdash; Live CPU, RAM &amp; Top Processes</span>
+            <span>&bull; root@{{ s.system.hostname | e }} ({{ h | e }}) &bull; {{ s.collected_at | default(report_ts) | e }}</span>
+          </div>
+          <span class="term-rc ok">CPU {{ s.cpu.usage_pct | default(0) }}% &bull; RAM {{ s.memory.usage_pct | default(0) }}%</span>
+        </div>
+        <div class="htop-body">
+          {% if ht.cores | length > 0 %}
+          <div class="htop-cores">
+            {% for c in ht.cores[:32] %}
+            <div class="htop-row">
+              <span class="htop-lbl">{{ c.id }}</span>
+              <div class="htop-track">
+                <div class="htop-seg hs-u" style="width: {{ c.user_pct }}%"></div>
+                <div class="htop-seg hs-s" style="width: {{ c.sys_pct }}%"></div>
+                <div class="htop-seg hs-w" style="width: {{ c.iowait_pct }}%"></div>
+              </div>
+              <span class="htop-pct">{{ '%.1f' | format(c.total_pct | float) }}%</span>
+            </div>
+            {% endfor %}
+          </div>
+          {% if ht.cores | length > 32 %}
+          <div style="color:#94a3b8; margin-bottom:6px;">... +{{ ht.cores | length - 32 }} CPU thread lainnya</div>
+          {% endif %}
+          {% endif %}
+
+          <div class="htop-meta">
+            <div>
+              <div class="htop-row" style="margin-bottom:4px;">
+                <span class="htop-lbl">Mem</span>
+                <div class="htop-track">
+                  <div class="htop-seg hs-u" style="width: {{ ht.mem_used_pct }}%"></div>
+                  <div class="htop-seg hs-b" style="width: {{ ht.mem_buf_pct }}%"></div>
+                  <div class="htop-seg hs-c" style="width: {{ ht.mem_cache_pct }}%"></div>
+                </div>
+                <span class="htop-mval">{{ ht.mem_used_gb }}G/{{ ht.mem_total_gb }}G</span>
+              </div>
+              <div class="htop-row">
+                <span class="htop-lbl">Swp</span>
+                <div class="htop-track">
+                  <div class="htop-seg hs-s" style="width: {{ ht.swap_pct }}%"></div>
+                </div>
+                <span class="htop-mval">{{ ht.swap_used_gb }}G/{{ ht.swap_total_gb }}G</span>
+              </div>
+            </div>
+            <div class="htop-stat">
+              <span><strong>Tasks:</strong> {{ ht.tasks_total | e }}, {{ ht.tasks_running | e }} running</span>
+              <span><strong>Load average:</strong> {{ ht.load_avg | e }}</span>
+              <span><strong>Uptime:</strong> {{ ht.uptime | e }}</span>
+            </div>
+          </div>
+
+          {% if ht.processes | length > 0 %}
+          <div class="htop-procs-wrap">
+            <table class="htop-procs">
+              <thead>
+                <tr>
+                  <th class="r">PID</th>
+                  <th>USER</th>
+                  <th class="r">PRI</th>
+                  <th class="r">NI</th>
+                  <th class="r">VIRT</th>
+                  <th class="r">RES</th>
+                  <th>S</th>
+                  <th class="r">CPU%</th>
+                  <th class="r">MEM%</th>
+                  <th class="r">TIME+</th>
+                  <th>Command</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for p in ht.processes %}
+                <tr>
+                  <td class="r">{{ p.pid | e }}</td>
+                  <td>{{ p.user | e }}</td>
+                  <td class="r">{{ p.pri | e }}</td>
+                  <td class="r">{{ p.ni | e }}</td>
+                  <td class="r">{{ p.virt | e }}</td>
+                  <td class="r">{{ p.res | e }}</td>
+                  <td>{{ p.state | e }}</td>
+                  <td class="r">{{ p.cpu_pct | e }}</td>
+                  <td class="r">{{ p.mem_pct | e }}</td>
+                  <td class="r">{{ p.time | e }}</td>
+                  <td class="cmd">{{ p.cmd | e }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% endif %}
+        </div>
+        <div class="htop-legend">
+          <div class="htop-lg-items">
+            <span><span class="htop-lg-dot hs-u"></span>User / Used</span>
+            <span><span class="htop-lg-dot hs-s"></span>Kernel / Swap</span>
+            <span><span class="htop-lg-dot hs-w"></span>I/O Wait</span>
+            <span><span class="htop-lg-dot hs-b"></span>Buffers</span>
+            <span><span class="htop-lg-dot hs-c"></span>Cache</span>
+          </div>
+          <span>Read-only snapshot (htop style)</span>
+        </div>
+      </div>
+      {% endif %}
 
       <div class="storage-box">
         <div class="storage-head">
