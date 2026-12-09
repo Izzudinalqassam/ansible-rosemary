@@ -60,3 +60,24 @@ ansible-playbook playbooks/check_and_restart.yml -e "restart_method=restart dry_
 ### Verifikasi
 - `--syntax-check` lulus untuk seluruh playbook.
 - Simulasi lokal memverifikasi `restart_method=restart` hanya memanggil `docker-compose restart` + `ps`, `restart_method=down_up` memanggil `down` + `up -d` + `ps`, dan nilai invalid ditolak assert dengan pesan jelas.
+
+---
+
+## Update 13:45 — Fix `compose_base_dir` & `node_map` untuk `analytic08`
+
+### Tujuan
+Menyesuaikan lokasi folder compose `analytic08` (`10.200.168.48`) yang berada di `/home/bhayangkara/v4-node-8` dan `/home/bhayangkara/v4-node-18`.
+
+### Perubahan
+- `inventory/{hosts.ini,hosts.ini.example}` — tambah `compose_base_dir="/home/bhayangkara"` dan ubah `node_map="8:v4-node-8,18:v4-node-18"` pada host `analytic08`.
+- `README.md` — perbarui tabel pemetaan baris `Analytic 8`.
+
+### Command penting
+```bash
+ansible-inventory --host analytic08
+ansible analytic08 -b -m shell -a 'for pair in $(echo "{{ node_map }}" | tr "," " "); do d="${pair#*:}"; p="{{ compose_base_dir }}/$d"; if [ -f "$p/docker-compose.yaml" ] || [ -f "$p/docker-compose.yml" ]; then echo "[OK]      $p"; else echo "[MISSING] $p"; fi; done'
+```
+
+### Verifikasi
+- `ansible-inventory --host analytic08` mengembalikan `compose_base_dir: "/home/bhayangkara"` dan `node_map: "8:v4-node-8,18:v4-node-18"`; `analytic01` tetap `/data/compose`.
+- `ansible-playbook --syntax-check playbooks/check_and_restart.yml` lulus (`exit 0`).

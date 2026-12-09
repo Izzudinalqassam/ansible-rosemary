@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-09 13:45 — Fix compose_base_dir & nama folder node untuk analytic08
+- **Status:** done
+- **Diubah:** `inventory/hosts.ini`, `inventory/hosts.ini.example`, `README.md` — set override per-host `compose_base_dir="/home/bhayangkara"` dan `node_map="8:v4-node-8,18:v4-node-18"` khusus `analytic08` (berdasarkan hasil cek live bahwa folder compose `analytic08` berada di `/home/bhayangkara`, bukan `/data/compose`).
+- **Blocker:** none
+- **Last State / Next Step:** `ansible-inventory --host analytic08` dan `--syntax-check` lulus. Siap diverifikasi ulang langsung ke `analytic08` dengan ad-hoc check.
+
 ## 2026-12-09 13:30 — Tambah opsi restart_method (down_up vs restart) & dokumentasi lengkap di README
 - **Status:** done
 - **Diubah:** `inventory/group_vars/{all.yml,all.yml.example}`, `roles/restart_down_nodes/{defaults,tasks}/main.yml`, `roles/verify_restarted_nodes/{defaults/main.yml,templates/summary_table.j2}`, `README.md`, `SYSTEM_MAP.md` — menambah parameter `restart_method` (`down_up` default atau `restart` untuk `docker-compose restart`), validasi assert, tampilan method di output/summary table, serta panduan perbandingan dan contoh CLI lengkap di `README.md`.
