@@ -195,17 +195,6 @@
   check_mode: false
   when: has_nvidia_gpu | bool
 
-- name: "Verifikasi: Capture bukti daftar paket NVIDIA yang di-hold (dokumentasi PDF)"
-  ansible.builtin.shell: |
-    apt-mark showhold 2>/dev/null | grep -E '^(nvidia-|libnvidia-|xserver-xorg-video-nvidia-|nvidia-container-toolkit|libnvidia-container)' | sort || true
-  args:
-    executable: /bin/bash
-  register: verify_nvidia_hold_list
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  when: has_nvidia_gpu | bool
-
 # --- Kumpulkan semua hasil & tampilkan sekaligus ---
 
 - name: Kumpulkan daftar kegagalan
@@ -245,12 +234,6 @@
       }}
     _dc_out: "{{ ((verify_compose.stdout | default('')) ~ '\n' ~ (verify_compose.stderr | default(''))) | trim | default('docker-compose not found', true) }}"
     _nv_full_out: "{{ ((verify_nvidia_smi_full.stdout | default('')) ~ '\n' ~ (verify_nvidia_smi_full.stderr | default(''))) | trim | default('nvidia-smi unavailable', true) }}"
-    _nv_hold_out: >-
-      {{
-        'Runtimes: ' ~ ((verify_nvidia_runtime.stdout | default(verify_nvidia_runtime.stderr | default('-'))) | trim) ~ '\n' ~
-        '--- apt-mark showhold (NVIDIA) ---\n' ~
-        ((verify_nvidia_hold_list.stdout | default('') | trim) or '(tidak ada paket nvidia di-hold)')
-      }}
     _base_evidence:
       - title: "Python3"
         cmd: "python3 --version"
@@ -269,10 +252,6 @@
         cmd: "nvidia-smi"
         output: "{{ _nv_full_out }}"
         rc: "{{ verify_nvidia_smi_full.rc | default(1) | int }}"
-      - title: "NVIDIA Docker Runtime & Package Hold"
-        cmd: "docker info | grep -i runtimes && apt-mark showhold | grep -E 'nvidia|libnvidia'"
-        output: "{{ _nv_hold_out }}"
-        rc: "{{ 0 if ('nvidia' in (verify_nvidia_runtime.stdout | default('')) and (verify_driver_hold == 'held' or not (nvidia_hold_packages | default(true) | bool))) else 1 }}"
   ansible.builtin.set_fact:
     verify_audit:
       host: "{{ inventory_hostname }}"

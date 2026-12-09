@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-09 10:35 — Hapus terminal snapshot `NVIDIA Docker Runtime & Package Hold` dari report deps-audit
+- **Status:** done
+- **Diubah:** `roles/verify_deps/tasks/main.yml`, `README.md` — hapus task `verify_nvidia_hold_list` dan blok bukti terminal `docker info | grep -i runtimes && apt-mark showhold | grep -E 'nvidia|libnvidia'` agar laporan PDF/HTML ringkas (status Hold & Runtime tetap dicek dan tampil di tile ringkasan).
+- **Blocker:** none
+- **Last State / Next Step:** Lulus `--syntax-check` dan `git diff --check`. Siap re-run `ansible-playbook playbooks/verify-dependencies.yml`.
+
 ## 2026-12-08 12:38 — Refactor laporan HTML ke Data-Driven JSON + Client-Side Lazy Render (Opsi 1)
 - **Status:** done
 - **Diubah:** `roles/verify_deps/tasks/main.yml`, `roles/verify_deps/templates/deps-audit.html.j2`, `roles/verify_deps/templates/partials/{report.css,report.js}` (hapus `deps-audit.csv.j2` & `partials/{host-card,host-table}.html.j2`) — ganti SSR Jinja per host dengan 1 baris `#reportData` JSON + renderer JS client-side (`esc()`, render hanya view aktif, pagination `20`/halaman, lazy `Bukti Terminal`, builder CSV 16 kolom & auto-hydrate semua `<details>` saat PDF print).
