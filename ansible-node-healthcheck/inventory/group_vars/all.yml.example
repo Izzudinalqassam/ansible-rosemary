@@ -29,6 +29,7 @@ healthcheck_expected_code: 200
 healthcheck_concurrency: 10
 
 # ─── Tuning Restart & Verifikasi Pasca-Restart ─────────────────────────────────
+restart_method: "down_up"  # pilihan: "down_up" (default, down -> up -d) atau "restart" (cepat, docker-compose restart)
 restart_down_up_delay: 5
 restart_serial: 3
 post_restart_initial_wait: 10

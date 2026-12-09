@@ -56,7 +56,11 @@ ansible-playbook playbooks/check_nodes.yml
 
 ### 3. Cek semua node & auto-restart yang DOWN + verifikasi ulang
 ```bash
+# Default (metode down_up: docker-compose down -> jeda 5s -> up -d)
 ansible-playbook playbooks/check_and_restart.yml
+
+# Mode cepat (metode restart: docker-compose restart)
+ansible-playbook playbooks/check_and_restart.yml -e "restart_method=restart"
 ```
 
 ### 4. Simulasi / Dry-Run (cek tanpa eksekusi restart)
@@ -73,6 +77,51 @@ ansible-playbook playbooks/check_and_restart.yml -e "target_nodes=14,26"
 ```bash
 ansible-playbook playbooks/check_and_restart.yml -e "fail_if_still_down=true"
 ```
+
+---
+
+## Pilihan Metode Restart (`down_up` vs `restart`)
+
+Playbook menyediakan variabel `restart_method` untuk memilih cara me-restart service node yang `DOWN`. Hanya dua nilai yang valid: `down_up` (default) atau `restart` (selain itu playbook akan berhenti dengan pesan validasi yang jelas).
+
+### Perbandingan Metode
+
+| Aspek | `down_up` (**Default**) | `restart` |
+|---|---|---|
+| **Perintah yang dijalankan** | `docker-compose down` → jeda `5` detik → `docker-compose up -d` | `docker-compose restart` |
+| **Kecepatan eksekusi** | Sedikit lebih lama (ada jeda lepas resource + recreate container) | Cepat (hanya restart proses di container yang sudah ada) |
+| **Recreate container & network** | Ya — membuat ulang container dan network Docker bersih | Tidak — tetap memakai container & network lama |
+| **Reload perubahan `docker-compose.yaml`** | Ya | Tidak |
+| **Menangani GPU/CUDA/port nyangkut** | Kuat — jeda `restart_down_up_delay` memberi waktu VRAM GPU & port dilepas penuh | Terbatas — tidak menyembuhkan container/network yang stale atau korup |
+| **Data volume / bind mount** | Aman (hanya container & network yang dihapus sementara) | Aman |
+| **Kapan sebaiknya dipakai** | Operasional harian & auto-heal produksi (paling aman untuk VisionAIre) | Saat butuh pemulihan super cepat untuk service yang sekadar hang/freeze ringan |
+
+### Contoh Pemakaian via CLI (`-e`)
+
+```bash
+# 1. Default (down_up): paling direkomendasikan untuk masalah GPU/RTSP/network stale
+ansible-playbook playbooks/check_and_restart.yml
+
+# 2. Mode cepat (restart): langsung docker-compose restart pada node yang DOWN
+ansible-playbook playbooks/check_and_restart.yml -e "restart_method=restart"
+
+# 3. Simulasi dry-run menggunakan metode restart (tanpa mengeksekusi restart)
+ansible-playbook playbooks/check_and_restart.yml -e "restart_method=restart dry_run=true"
+
+# 4. Restart node tertentu saja (misal node 14 dan 26) dengan metode cepat
+ansible-playbook playbooks/check_and_restart.yml -e "restart_method=restart target_nodes=14,26"
+```
+
+### Mengubah Default Permanen
+
+Jika ingin mengubah default metode restart tanpa perlu mengetik `-e` setiap kali menjalankan playbook, edit baris `restart_method` di `inventory/group_vars/all.yml`:
+
+```yaml
+# Pilihan: "down_up" (default, down -> up -d) atau "restart" (cepat, docker-compose restart)
+restart_method: "restart"
+```
+
+*(Jika memakai `down_up`, jeda antar `down` dan `up -d` dapat disesuaikan melalui `restart_down_up_delay` di file yang sama — default `5` detik.)*
 
 ---
 

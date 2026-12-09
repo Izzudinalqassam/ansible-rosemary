@@ -8,7 +8,7 @@
 {%- set still_down_cnt = summary_rows | selectattr('ok', 'equalto', false) | list | length -%}
 {%- set total_nodes = precheck_results | length -%}
 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
- RINGKASAN RESTART & VERIFIKASI ULANG — {{ verify_timestamp }}
+ RINGKASAN RESTART (METHOD: {{ restart_method }}) & VERIFIKASI ULANG — {{ verify_timestamp }}
 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
 {{ "%-8s" | format("NODE") }} │ {{ "%-12s" | format("SERVER") }} │ {{ "%-15s" | format("IP") }} │ {{ "%-12s" | format("COMPOSE DIR") }} │ {{ "%-6s" | format("BEFORE") }} │ {{ "%-15s" | format("ACTION") }} │ {{ "%-6s" | format("AFTER") }} │ RESULT
 ─────────┼──────────────┼─────────────────┼──────────────┼────────┼─────────────────┼────────┼────────────────

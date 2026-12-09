@@ -37,3 +37,26 @@ Hapus folder `ansible-node-healthcheck/` jika tidak digunakan; tidak ada perubah
 ## Catatan / TODO
 - [[ansible-alqa]]
 - Uji koneksi awal ke 14 server produksi menggunakan `ansible-playbook playbooks/ping_all.yml`.
+
+---
+
+## Update 13:30 — Tambah Opsi `restart_method` (`down_up` vs `restart`)
+
+### Tujuan
+Menambahkan pilihan metode restart yang fleksibel (`down_up` default atau `restart` cepat) beserta dokumentasi lengkap di `README.md`.
+
+### Perubahan
+- `inventory/group_vars/{all.yml,all.yml.example}` — tambah default `restart_method: "down_up"`.
+- `roles/restart_down_nodes/{defaults,tasks}/main.yml` — validasi `restart_method in ['down_up', 'restart']`, cabang eksekusi `docker-compose restart` vs `down` → jeda → `up -d`, dan tampilkan `method` di log status.
+- `roles/verify_restarted_nodes/{defaults/main.yml,templates/summary_table.j2}` — tampilkan `METHOD: {{ restart_method }}` di header tabel ringkasan akhir.
+- `README.md` & `SYSTEM_MAP.md` — tambah tabel perbandingan `down_up` vs `restart`, contoh pemakaian CLI (`-e`), dan cara ubah default permanen.
+
+### Command penting
+```bash
+ansible-playbook playbooks/check_and_restart.yml -e "restart_method=restart"
+ansible-playbook playbooks/check_and_restart.yml -e "restart_method=restart dry_run=true"
+```
+
+### Verifikasi
+- `--syntax-check` lulus untuk seluruh playbook.
+- Simulasi lokal memverifikasi `restart_method=restart` hanya memanggil `docker-compose restart` + `ps`, `restart_method=down_up` memanggil `down` + `up -d` + `ps`, dan nilai invalid ditolak assert dengan pesan jelas.

@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-09 13:30 — Tambah opsi restart_method (down_up vs restart) & dokumentasi lengkap di README
+- **Status:** done
+- **Diubah:** `inventory/group_vars/{all.yml,all.yml.example}`, `roles/restart_down_nodes/{defaults,tasks}/main.yml`, `roles/verify_restarted_nodes/{defaults/main.yml,templates/summary_table.j2}`, `README.md`, `SYSTEM_MAP.md` — menambah parameter `restart_method` (`down_up` default atau `restart` untuk `docker-compose restart`), validasi assert, tampilan method di output/summary table, serta panduan perbandingan dan contoh CLI lengkap di `README.md`.
+- **Blocker:** none
+- **Last State / Next Step:** `--syntax-check` dan simulasi lokal untuk `restart_method=restart`, `restart_method=down_up`, serta validasi nilai invalid terverifikasi bersih. Catatan: `analytic08` (`10.200.168.48`) sebelumnya gagal SSH auth di environment user (`Permission denied`) dan perlu verifikasi credential lokal di `inventory/hosts.ini`.
+
 ## 2026-12-09 13:15 — Inisialisasi project ansible-node-healthcheck (check & selective auto-restart 26 node / 14 server)
 - **Status:** done
 - **Diubah:** `ansible.cfg`, `.gitignore`, `inventory/{hosts.ini,hosts.ini.example,group_vars/all.yml,group_vars/all.yml.example}`, `roles/{check_master_streams,restart_down_nodes,verify_restarted_nodes}/*`, `playbooks/{check_and_restart,check_nodes,ping_all}.yml`, `SYSTEM_MAP.md`, `README.md` — membangun otomasi 3 fase (healthcheck endpoint `:4004/streams/<id>` dari V4 Master, restart selektif hanya folder compose node yang DOWN di 13 analytic server, dan polling verifikasi ulang + tabel terminal rapi).

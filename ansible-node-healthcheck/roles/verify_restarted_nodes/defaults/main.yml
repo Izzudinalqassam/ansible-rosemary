@@ -20,6 +20,7 @@ post_restart_initial_wait: 10
 post_restart_poll_attempts: 6
 post_restart_poll_interval: 5
 
+restart_method: "down_up"
 dry_run: false
 save_report: true
 fail_if_still_down: false

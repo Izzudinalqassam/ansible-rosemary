@@ -7,6 +7,12 @@
 # Side Effects: Menghentikan & menyalakan ulang container docker-compose yang DOWN saja
 # ==============================================================================
 
+- name: Validasi nilai restart_method
+  ansible.builtin.assert:
+    that:
+      - restart_method in ['down_up', 'restart']
+    fail_msg: "Nilai restart_method='{{ restart_method }}' tidak valid. Gunakan 'down_up' atau 'restart'."
+
 - name: "[DRY-RUN] Simulasi restart service node yang DOWN"
   ansible.builtin.set_fact:
     restart_results: >-
@@ -17,8 +23,9 @@
                 'node_name': n.node_name,
                 'compose_dir': n.compose_dir,
                 'action': 'DRY-RUN',
+                'method': restart_method,
                 'success': true,
-                'container_status': 'skipped (dry_run)',
+                'container_status': 'skipped (dry_run, method=' ~ restart_method ~ ')',
                 'error': ''
               }) -%}
       {%- endfor -%}
@@ -36,6 +43,7 @@
         nodes = json.load(sys.stdin)
         base_dir = sys.argv[1]
         delay_sec = max(0, int(sys.argv[2]))
+        method = sys.argv[3]
 
         def find_compose_cmd():
             dc = shutil.which("docker-compose")
@@ -95,36 +103,54 @@
                 })
                 continue
 
-            down_proc = subprocess.run(compose_cmd + ["down"], cwd=target_dir, capture_output=True, text=True)
-            if down_proc.returncode != 0:
-                err_msg = (down_proc.stderr or down_proc.stdout or "down failed").strip().splitlines()[-1][:80]
-                results.append({
-                    "node_id": nid,
-                    "node_name": nname,
-                    "compose_dir": resolved_name,
-                    "action": "RESTART_FAILED",
-                    "success": False,
-                    "container_status": "down failed",
-                    "error": err_msg
-                })
-                continue
+            if method == "restart":
+                restart_proc = subprocess.run(compose_cmd + ["restart"], cwd=target_dir, capture_output=True, text=True)
+                if restart_proc.returncode != 0:
+                    err_msg = (restart_proc.stderr or restart_proc.stdout or "restart failed").strip().splitlines()[-1][:80]
+                    results.append({
+                        "node_id": nid,
+                        "node_name": nname,
+                        "compose_dir": resolved_name,
+                        "action": "RESTART_FAILED",
+                        "method": method,
+                        "success": False,
+                        "container_status": "restart failed",
+                        "error": err_msg
+                    })
+                    continue
+            else:
+                down_proc = subprocess.run(compose_cmd + ["down"], cwd=target_dir, capture_output=True, text=True)
+                if down_proc.returncode != 0:
+                    err_msg = (down_proc.stderr or down_proc.stdout or "down failed").strip().splitlines()[-1][:80]
+                    results.append({
+                        "node_id": nid,
+                        "node_name": nname,
+                        "compose_dir": resolved_name,
+                        "action": "RESTART_FAILED",
+                        "method": method,
+                        "success": False,
+                        "container_status": "down failed",
+                        "error": err_msg
+                    })
+                    continue
 
-            if delay_sec > 0:
-                time.sleep(delay_sec)
+                if delay_sec > 0:
+                    time.sleep(delay_sec)
 
-            up_proc = subprocess.run(compose_cmd + ["up", "-d"], cwd=target_dir, capture_output=True, text=True)
-            if up_proc.returncode != 0:
-                err_msg = (up_proc.stderr or up_proc.stdout or "up failed").strip().splitlines()[-1][:80]
-                results.append({
-                    "node_id": nid,
-                    "node_name": nname,
-                    "compose_dir": resolved_name,
-                    "action": "RESTART_FAILED",
-                    "success": False,
-                    "container_status": "up failed",
-                    "error": err_msg
-                })
-                continue
+                up_proc = subprocess.run(compose_cmd + ["up", "-d"], cwd=target_dir, capture_output=True, text=True)
+                if up_proc.returncode != 0:
+                    err_msg = (up_proc.stderr or up_proc.stdout or "up failed").strip().splitlines()[-1][:80]
+                    results.append({
+                        "node_id": nid,
+                        "node_name": nname,
+                        "compose_dir": resolved_name,
+                        "action": "RESTART_FAILED",
+                        "method": method,
+                        "success": False,
+                        "container_status": "up failed",
+                        "error": err_msg
+                    })
+                    continue
 
             ps_proc = subprocess.run(compose_cmd + ["ps"], cwd=target_dir, capture_output=True, text=True)
             ps_lines = [ln.strip() for ln in (ps_proc.stdout or "").splitlines() if ln.strip()]
@@ -139,6 +165,7 @@
                 "node_name": nname,
                 "compose_dir": resolved_name,
                 "action": "RESTARTED",
+                "method": method,
                 "success": True,
                 "container_status": c_status,
                 "error": ""
@@ -147,6 +174,7 @@
         print(json.dumps(results))
       - "{{ compose_base_dir }}"
       - "{{ restart_down_up_delay }}"
+      - "{{ restart_method }}"
     stdin: "{{ nodes_to_restart | to_json }}"
   register: restart_raw
   changed_when: (restart_raw.stdout | from_json | selectattr('action', 'equalto', 'RESTARTED') | list | length) > 0
@@ -160,5 +188,5 @@
 - name: Tampilkan status restart per node di server ini
   ansible.builtin.debug:
     msg: >-
-      {{ server_label | default(inventory_hostname) }} ({{ ansible_host }}) →
+      {{ server_label | default(inventory_hostname) }} ({{ ansible_host }}) [method={{ restart_method }}] →
       {% for r in restart_results | default([]) %}{{ r.node_name }} ({{ r.compose_dir }}): {{ r.action }}{% if r.error %} [{{ r.error }}]{% elif r.container_status %} [{{ r.container_status }}]{% endif %}{{ '' if loop.last else ' | ' }}{% endfor %}

@@ -8,5 +8,6 @@
 # ==============================================================================
 
 compose_base_dir: "/data/compose"
+restart_method: "down_up"
 restart_down_up_delay: 5
 dry_run: false
