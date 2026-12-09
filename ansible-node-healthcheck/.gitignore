@@ -1,0 +1,21 @@
+# ==============================================================================
+# Tujuan      : Mengabaikan file sensitif (credential, inventory asli) & runtime output
+# Caller      : Git
+# Dependensi  : None
+# Main Functions: Ignore rules untuk ansible-node-healthcheck
+# Side Effects: None
+# ==============================================================================
+
+# Credential asli & daftar host lokal (pakai *.example sebagai template)
+inventory/hosts.ini
+inventory/group_vars/all.yml
+inventory/group_vars/*.yml
+
+# Output runtime Ansible
+logs/*
+!logs/.gitkeep
+reports/*
+!reports/.gitkeep
+retry/
+*.retry
+*.log

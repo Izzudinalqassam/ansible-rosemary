@@ -1,0 +1,40 @@
+---
+# ==============================================================================
+# Tujuan      : Template variabel global & credential SSH/sudo
+# Caller      : Disalin menjadi inventory/group_vars/all.yml sebelum dijalankan
+# Dependensi  : inventory/hosts.ini
+# Main Functions: Menyediakan parameter default healthcheck, restart, dan SSH
+# Side Effects: None
+# ==============================================================================
+
+# ─── SSH & Privilege Escalation ────────────────────────────────────────────────
+ansible_user: "bhayangkara"
+ansible_ssh_pass: "CHANGE_ME"
+ansible_become_pass: "CHANGE_ME"
+ansible_python_interpreter: "/usr/bin/python3"
+
+# ─── Lokasi Docker Compose di Analytic Server ──────────────────────────────────
+compose_base_dir: "/data/compose"
+
+# ─── Konfigurasi Endpoint Healthcheck V4 Master ────────────────────────────────
+master_api_scheme: "http"
+master_api_port: 4004
+master_api_path_prefix: "/streams"
+
+# ─── Tuning Healthcheck & Retry ────────────────────────────────────────────────
+healthcheck_timeout: 5
+healthcheck_retries: 2
+healthcheck_retry_delay: 2
+healthcheck_expected_code: 200
+healthcheck_concurrency: 10
+
+# ─── Tuning Restart & Verifikasi Pasca-Restart ─────────────────────────────────
+restart_down_up_delay: 5
+restart_serial: 3
+post_restart_initial_wait: 10
+post_restart_poll_attempts: 6
+post_restart_poll_interval: 5
+
+# ─── Output & Failure Behavior ─────────────────────────────────────────────────
+save_report: true
+fail_if_still_down: false

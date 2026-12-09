@@ -1,0 +1,12 @@
+---
+# ==============================================================================
+# Tujuan      : Nilai default untuk role restart_down_nodes
+# Caller      : roles/restart_down_nodes/tasks/main.yml
+# Dependensi  : inventory/group_vars/all.yml
+# Main Functions: Menetapkan compose_base_dir, jeda down->up, dan flag dry_run
+# Side Effects: None
+# ==============================================================================
+
+compose_base_dir: "/data/compose"
+restart_down_up_delay: 5
+dry_run: false

@@ -1,0 +1,164 @@
+---
+# ==============================================================================
+# Tujuan      : Restart hanya service docker-compose node yang DOWN di tiap server
+# Caller      : playbooks/check_and_restart.yml (PHASE 2 pada restart_targets)
+# Dependensi  : Fact nodes_to_restart dari add_host, compose_base_dir
+# Main Functions: Resolve folder compose, jalankan down + up -d, cek status container
+# Side Effects: Menghentikan & menyalakan ulang container docker-compose yang DOWN saja
+# ==============================================================================
+
+- name: "[DRY-RUN] Simulasi restart service node yang DOWN"
+  ansible.builtin.set_fact:
+    restart_results: >-
+      {%- set ns = namespace(items=[]) -%}
+      {%- for n in nodes_to_restart | default([]) -%}
+      {%-   set _ = ns.items.append({
+                'node_id': n.node_id,
+                'node_name': n.node_name,
+                'compose_dir': n.compose_dir,
+                'action': 'DRY-RUN',
+                'success': true,
+                'container_status': 'skipped (dry_run)',
+                'error': ''
+              }) -%}
+      {%- endfor -%}
+      {{ ns.items }}
+  when: dry_run | bool
+
+- name: "Restart docker-compose untuk node DOWN di {{ server_label | default(inventory_hostname) }}"
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import json, os, shutil, subprocess, sys, time
+
+        nodes = json.load(sys.stdin)
+        base_dir = sys.argv[1]
+        delay_sec = max(0, int(sys.argv[2]))
+
+        def find_compose_cmd():
+            dc = shutil.which("docker-compose")
+            if dc:
+                return [dc]
+            for candidate in ("/usr/local/bin/docker-compose", "/usr/bin/docker-compose"):
+                if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                    return [candidate]
+            docker_bin = shutil.which("docker")
+            if docker_bin:
+                chk = subprocess.run([docker_bin, "compose", "version"], capture_output=True, text=True)
+                if chk.returncode == 0:
+                    return [docker_bin, "compose"]
+            return None
+
+        def resolve_node_dir(base, cdir, nid):
+            candidates = []
+            for name in (cdir, f"v4-node-{nid}", f"v4-node-{nid:02d}"):
+                if name and name not in candidates:
+                    candidates.append(name)
+            for name in candidates:
+                full = os.path.join(base, name)
+                if os.path.isfile(os.path.join(full, "docker-compose.yaml")) or os.path.isfile(os.path.join(full, "docker-compose.yml")):
+                    return name, full
+            return cdir, None
+
+        compose_cmd = find_compose_cmd()
+        results = []
+
+        for n in nodes:
+            nid = int(n["node_id"])
+            nname = n["node_name"]
+            cdir = n["compose_dir"]
+            resolved_name, target_dir = resolve_node_dir(base_dir, cdir, nid)
+
+            if not compose_cmd:
+                results.append({
+                    "node_id": nid,
+                    "node_name": nname,
+                    "compose_dir": resolved_name,
+                    "action": "COMPOSE_CLI_MISSING",
+                    "success": False,
+                    "container_status": "missing docker-compose",
+                    "error": "docker-compose / docker compose not found"
+                })
+                continue
+
+            if not target_dir:
+                results.append({
+                    "node_id": nid,
+                    "node_name": nname,
+                    "compose_dir": resolved_name,
+                    "action": "DIR_NOT_FOUND",
+                    "success": False,
+                    "container_status": "dir missing",
+                    "error": f"No docker-compose.y*ml under {base_dir}"
+                })
+                continue
+
+            down_proc = subprocess.run(compose_cmd + ["down"], cwd=target_dir, capture_output=True, text=True)
+            if down_proc.returncode != 0:
+                err_msg = (down_proc.stderr or down_proc.stdout or "down failed").strip().splitlines()[-1][:80]
+                results.append({
+                    "node_id": nid,
+                    "node_name": nname,
+                    "compose_dir": resolved_name,
+                    "action": "RESTART_FAILED",
+                    "success": False,
+                    "container_status": "down failed",
+                    "error": err_msg
+                })
+                continue
+
+            if delay_sec > 0:
+                time.sleep(delay_sec)
+
+            up_proc = subprocess.run(compose_cmd + ["up", "-d"], cwd=target_dir, capture_output=True, text=True)
+            if up_proc.returncode != 0:
+                err_msg = (up_proc.stderr or up_proc.stdout or "up failed").strip().splitlines()[-1][:80]
+                results.append({
+                    "node_id": nid,
+                    "node_name": nname,
+                    "compose_dir": resolved_name,
+                    "action": "RESTART_FAILED",
+                    "success": False,
+                    "container_status": "up failed",
+                    "error": err_msg
+                })
+                continue
+
+            ps_proc = subprocess.run(compose_cmd + ["ps"], cwd=target_dir, capture_output=True, text=True)
+            ps_lines = [ln.strip() for ln in (ps_proc.stdout or "").splitlines() if ln.strip()]
+            c_status = "Up"
+            for ln in ps_lines[1:]:
+                if "Up" in ln or "running" in ln.lower() or "Exit" in ln:
+                    c_status = " ".join(ln.split())[:48]
+                    break
+
+            results.append({
+                "node_id": nid,
+                "node_name": nname,
+                "compose_dir": resolved_name,
+                "action": "RESTARTED",
+                "success": True,
+                "container_status": c_status,
+                "error": ""
+            })
+
+        print(json.dumps(results))
+      - "{{ compose_base_dir }}"
+      - "{{ restart_down_up_delay }}"
+    stdin: "{{ nodes_to_restart | to_json }}"
+  register: restart_raw
+  changed_when: (restart_raw.stdout | from_json | selectattr('action', 'equalto', 'RESTARTED') | list | length) > 0
+  when: not (dry_run | bool)
+
+- name: Simpan hasil restart node ke fact host
+  ansible.builtin.set_fact:
+    restart_results: "{{ restart_raw.stdout | from_json }}"
+  when: not (dry_run | bool)
+
+- name: Tampilkan status restart per node di server ini
+  ansible.builtin.debug:
+    msg: >-
+      {{ server_label | default(inventory_hostname) }} ({{ ansible_host }}) →
+      {% for r in restart_results | default([]) %}{{ r.node_name }} ({{ r.compose_dir }}): {{ r.action }}{% if r.error %} [{{ r.error }}]{% elif r.container_status %} [{{ r.container_status }}]{% endif %}{{ '' if loop.last else ' | ' }}{% endfor %}

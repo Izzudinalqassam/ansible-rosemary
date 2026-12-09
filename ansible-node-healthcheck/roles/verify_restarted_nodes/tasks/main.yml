@@ -1,0 +1,214 @@
+---
+# ==============================================================================
+# Tujuan      : Verifikasi ulang node yang sempat DOWN & cetak ringkasan akhir
+# Caller      : playbooks/check_and_restart.yml (PHASE 3 pada v4_master)
+# Dependensi  : Facts precheck_results & down_nodes (PHASE 1), restart_results (PHASE 2)
+# Main Functions: Poll endpoint node yang sempat DOWN, bangun summary_rows, cetak tabel, simpan report
+# Side Effects: Opsional tulis file laporan ke reports/healthcheck-<ts>.txt; fail jika fail_if_still_down=true
+# ==============================================================================
+
+# ─── Jalur 1: Semua node sudah sehat saat pre-check ───────────────────────────
+- name: Tampilkan status semua node sehat (tidak ada yang di-restart)
+  ansible.builtin.debug:
+    msg: "Semua {{ precheck_results | length }} node sehat (HTTP {{ healthcheck_expected_code }}) — tidak ada service yang perlu di-restart."
+  when: down_nodes | length == 0
+
+- name: Simpan laporan all-healthy ke folder reports/
+  ansible.builtin.copy:
+    content: "{{ precheck_table }}\n"
+    dest: "{{ playbook_dir }}/../reports/healthcheck-{{ run_file_ts }}.txt"
+    mode: "0644"
+  delegate_to: localhost
+  when:
+    - down_nodes | length == 0
+    - save_report | bool
+
+# ─── Jalur 2: Dry-run (ada node DOWN, tapi tanpa restart) ──────────────────────
+- name: Susun ringkasan simulasi DRY-RUN
+  ansible.builtin.set_fact:
+    summary_rows: >-
+      {%- set ns = namespace(rows=[]) -%}
+      {%- for n in down_nodes -%}
+      {%-   set _ = ns.rows.append({
+                'node_id': n.node_id,
+                'node_name': n.node_name,
+                'server_label': n.server_label,
+                'ip': n.ip,
+                'compose_dir': n.compose_dir,
+                'before_code': n.http_code_str,
+                'action': 'DRY-RUN',
+                'after_code': '-',
+                'after_ms': '-',
+                'ok': false,
+                'result': '[ DRY-RUN ]'
+              }) -%}
+      {%- endfor -%}
+      {{ ns.rows }}
+  when:
+    - down_nodes | length > 0
+    - dry_run | bool
+
+# ─── Jalur 3: Real run — tunggu startup lalu polling node yang di-restart ─────
+- name: "Tunggu {{ post_restart_initial_wait }} detik untuk container startup"
+  ansible.builtin.pause:
+    seconds: "{{ post_restart_initial_wait | int }}"
+  when:
+    - down_nodes | length > 0
+    - not (dry_run | bool)
+    - (post_restart_initial_wait | int) > 0
+
+- name: "Polling verifikasi ulang dari Master untuk {{ down_nodes | length }} node yang sempat DOWN"
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import json, sys, time, urllib.request, urllib.error
+        from concurrent.futures import ThreadPoolExecutor
+
+        nodes = json.load(sys.stdin)
+        scheme = sys.argv[1]
+        host = sys.argv[2]
+        port = int(sys.argv[3])
+        prefix = sys.argv[4].rstrip("/")
+        timeout = float(sys.argv[5])
+        expected = int(sys.argv[6])
+        attempts = max(1, int(sys.argv[7]))
+        interval = max(0, float(sys.argv[8]))
+        concurrency = max(1, min(int(sys.argv[9]), len(nodes)))
+
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+        def check_one(node):
+            nid = node["node_id"]
+            url = f"{scheme}://{host}:{port}{prefix}/{nid}"
+            code = 0
+            t0 = time.monotonic()
+            try:
+                with opener.open(url, timeout=timeout) as resp:
+                    code = int(resp.getcode())
+            except urllib.error.HTTPError as e:
+                code = int(e.code)
+            except Exception:
+                code = 0
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            return {
+                "node_id": nid,
+                "http_code": code,
+                "http_code_str": f"{code:03d}",
+                "latency_ms": elapsed_ms,
+                "ok": (code == expected),
+            }
+
+        latest = {}
+        for attempt in range(1, attempts + 1):
+            pending = [n for n in nodes if not latest.get(n["node_id"], {}).get("ok", False)]
+            if not pending:
+                break
+            with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                for res in pool.map(check_one, pending):
+                    latest[res["node_id"]] = res
+            if all(latest.get(n["node_id"], {}).get("ok", False) for n in nodes):
+                break
+            if attempt < attempts and interval > 0:
+                time.sleep(interval)
+
+        out = [latest[n["node_id"]] for n in sorted(nodes, key=lambda x: x["node_id"])]
+        print(json.dumps(out))
+      - "{{ master_api_scheme }}"
+      - "{{ master_api_host }}"
+      - "{{ master_api_port }}"
+      - "{{ master_api_path_prefix }}"
+      - "{{ healthcheck_timeout }}"
+      - "{{ healthcheck_expected_code }}"
+      - "{{ post_restart_poll_attempts }}"
+      - "{{ post_restart_poll_interval }}"
+      - "{{ healthcheck_concurrency }}"
+    stdin: "{{ down_nodes | to_json }}"
+  register: postcheck_raw
+  changed_when: false
+  when:
+    - down_nodes | length > 0
+    - not (dry_run | bool)
+
+- name: Gabungkan hasil pre-check, restart, dan post-check
+  ansible.builtin.set_fact:
+    verify_timestamp: "{{ lookup('pipe', 'date +\"%Y-%m-%d %H:%M:%S\"') }}"
+    summary_rows: >-
+      {%- set post_map = {} -%}
+      {%- for p in (postcheck_raw.stdout | from_json) -%}
+      {%-   set _ = post_map.update({ (p.node_id | int): p }) -%}
+      {%- endfor -%}
+      {%- set ns = namespace(rows=[]) -%}
+      {%- for n in down_nodes -%}
+      {%-   set hv = hostvars[n.host] | default({}) -%}
+      {%-   set r_list = hv.restart_results | default([]) -%}
+      {%-   set matched = (r_list | selectattr('node_id', 'equalto', n.node_id) | list) -%}
+      {%-   if matched | length > 0 -%}
+      {%-     set action_str = matched[0].action -%}
+      {%-     set resolved_dir = matched[0].compose_dir | default(n.compose_dir) -%}
+      {%-   elif r_list | length == 0 -%}
+      {%-     set action_str = 'SSH_UNREACHABLE' -%}
+      {%-     set resolved_dir = n.compose_dir -%}
+      {%-   else -%}
+      {%-     set action_str = 'NOT_RESTARTED' -%}
+      {%-     set resolved_dir = n.compose_dir -%}
+      {%-   endif -%}
+      {%-   set p = post_map.get(n.node_id | int, {}) -%}
+      {%-   set is_ok = p.ok | default(false) -%}
+      {%-   set _ = ns.rows.append({
+                'node_id': n.node_id,
+                'node_name': n.node_name,
+                'server_label': n.server_label,
+                'ip': n.ip,
+                'compose_dir': resolved_dir,
+                'before_code': n.http_code_str,
+                'action': action_str,
+                'after_code': p.http_code_str | default('000'),
+                'after_ms': ((p.latency_ms | default(0)) | string) ~ 'ms',
+                'ok': is_ok,
+                'result': '[ RECOVERED ]' if is_ok else '[ STILL DOWN ]'
+              }) -%}
+      {%- endfor -%}
+      {{ ns.rows }}
+  when:
+    - down_nodes | length > 0
+    - not (dry_run | bool)
+
+- name: Set timestamp verifikasi untuk mode dry-run
+  ansible.builtin.set_fact:
+    verify_timestamp: "{{ run_timestamp }}"
+  when:
+    - down_nodes | length > 0
+    - dry_run | bool
+
+- name: Render tabel ringkasan pasca-restart
+  ansible.builtin.set_fact:
+    summary_table: "{{ lookup('template', 'summary_table.j2') }}"
+  when: down_nodes | length > 0
+
+- name: Tampilkan ringkasan hasil restart & verifikasi ulang
+  ansible.builtin.debug:
+    msg: "{{ summary_table }}"
+  when: down_nodes | length > 0
+
+- name: Simpan laporan lengkap (pre-check + post-check) ke folder reports/
+  ansible.builtin.copy:
+    content: "{{ precheck_table }}\n\n{{ summary_table }}\n"
+    dest: "{{ playbook_dir }}/../reports/healthcheck-{{ run_file_ts }}.txt"
+    mode: "0644"
+  delegate_to: localhost
+  when:
+    - down_nodes | length > 0
+    - save_report | bool
+
+- name: Gagalkan playbook jika ada node yang masih DOWN dan fail_if_still_down=true
+  ansible.builtin.fail:
+    msg: >-
+      Masih ada {{ summary_rows | selectattr('ok', 'equalto', false) | list | length }} node yang STILL DOWN:
+      {{ summary_rows | selectattr('ok', 'equalto', false) | map(attribute='node_name') | join(', ') }}
+  when:
+    - down_nodes | length > 0
+    - not (dry_run | bool)
+    - fail_if_still_down | bool
+    - (summary_rows | selectattr('ok', 'equalto', false) | list | length) > 0

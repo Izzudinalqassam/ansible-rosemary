@@ -1,0 +1,29 @@
+{# ============================================================================
+   Tujuan      : Template tabel ASCII/Unicode status healthcheck node dari Master
+   Caller      : roles/check_master_streams/tasks/main.yml
+   Dependensi  : Facts precheck_results, ok_nodes, down_nodes, run_timestamp
+   Side Effects: None (output string ke terminal & opsional file report)
+   ============================================================================ #}
+{%- set total = precheck_results | length -%}
+{%- set ok_cnt = ok_nodes | length -%}
+{%- set down_cnt = down_nodes | length -%}
+══════════════════════════════════════════════════════════════════════════════════════════
+ VISIONAIRE NODE HEALTHCHECK (MASTER {{ master_api_host }}:{{ master_api_port }}) — {{ run_timestamp }}
+══════════════════════════════════════════════════════════════════════════════════════════
+{{ "%-8s" | format("NODE") }} │ {{ "%-12s" | format("SERVER") }} │ {{ "%-15s" | format("IP") }} │ {{ "%-12s" | format("COMPOSE DIR") }} │ {{ "%-5s" | format("HTTP") }} │ {{ "%-7s" | format("TIME") }} │ STATUS
+─────────┼──────────────┼─────────────────┼──────────────┼───────┼─────────┼──────────────────
+{% for r in precheck_results %}
+{%- set lat = (r.latency_ms | string) ~ "ms" -%}
+{%- if r.ok -%}
+{%-   set st = "[ OK ]" -%}
+{%- elif r.error_hint | default('') | length > 0 and r.http_code == 0 -%}
+{%-   set st = "[ DOWN ] (" ~ r.error_hint ~ ")" -%}
+{%- else -%}
+{%-   set st = "[ DOWN ]" -%}
+{%- endif -%}
+{{ "%-8s" | format(r.node_name) }} │ {{ "%-12s" | format(r.server_label) }} │ {{ "%-15s" | format(r.ip) }} │ {{ "%-12s" | format(r.compose_dir) }} │ {{ "%-5s" | format(r.http_code_str) }} │ {{ "%-7s" | format(lat) }} │ {{ st }}
+{% endfor %}
+──────────────────────────────────────────────────────────────────────────────────────────
+ TOTAL: {{ total }} nodes │ OK: {{ ok_cnt }} │ DOWN: {{ down_cnt }}{% if down_cnt > 0 %} ({{ down_nodes | map(attribute='node_name') | join(', ') }}){% endif %}
+
+══════════════════════════════════════════════════════════════════════════════════════════

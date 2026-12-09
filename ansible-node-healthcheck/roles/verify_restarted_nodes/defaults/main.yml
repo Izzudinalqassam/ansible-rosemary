@@ -1,0 +1,25 @@
+---
+# ==============================================================================
+# Tujuan      : Nilai default untuk role verify_restarted_nodes
+# Caller      : roles/verify_restarted_nodes/tasks/main.yml
+# Dependensi  : inventory/group_vars/all.yml
+# Main Functions: Menetapkan jeda startup, polling post-restart, dan save_report
+# Side Effects: None
+# ==============================================================================
+
+master_api_host: "{{ ansible_host }}"
+master_api_scheme: "http"
+master_api_port: 4004
+master_api_path_prefix: "/streams"
+
+healthcheck_timeout: 5
+healthcheck_expected_code: 200
+healthcheck_concurrency: 10
+
+post_restart_initial_wait: 10
+post_restart_poll_attempts: 6
+post_restart_poll_interval: 5
+
+dry_run: false
+save_report: true
+fail_if_still_down: false

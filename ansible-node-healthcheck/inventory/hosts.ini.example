@@ -1,0 +1,25 @@
+# ==============================================================================
+# Tujuan      : Template inventory 14 server VisionAIre (1 V4 Master + 13 Analytic)
+# Caller      : Disalin menjadi inventory/hosts.ini sebelum dijalankan
+# Dependensi  : inventory/group_vars/all.yml
+# Main Functions: Contoh struktur inventory & format node_map (id:compose_dir)
+# Side Effects: None
+# ==============================================================================
+
+[v4_master]
+master01 ansible_host=10.200.168.xx server_label="Load Balance"
+
+[analytic_nodes]
+analytic01 ansible_host=10.200.168.xx server_label="Analytic 1"  node_map="1:v4-node-1,26:v4-node-26"
+analytic02 ansible_host=10.200.168.xx server_label="Analytic 2"  node_map="2:v4-node-2,24:v4-node-24"
+analytic03 ansible_host=10.200.168.xx server_label="Analytic 3"  node_map="3:v4-node-3,25:v4-node-25"
+analytic04 ansible_host=10.200.168.xx server_label="Analytic 4"  node_map="4:v4-node-04,14:v4-node-14"
+analytic05 ansible_host=10.200.168.xx server_label="Analytic 5"  node_map="5:v4-node-05,15:v4-node-15"
+analytic06 ansible_host=10.200.168.xx server_label="Analytic 6"  node_map="6:v4-node-06,16:v4-node-16"
+analytic07 ansible_host=10.200.168.xx server_label="Analytic 7"  node_map="7:v4-node-07,17:v4-node-17"
+analytic08 ansible_host=10.200.168.xx server_label="Analytic 8"  node_map="8:v4-node-08,18:v4-node-18"
+analytic09 ansible_host=10.200.168.xx server_label="Analytic 9"  node_map="9:v4-node-09,19:v4-node-19"
+analytic10 ansible_host=10.200.168.xx server_label="Analytic 10" node_map="10:v4-node-10,20:v4-node-20"
+analytic11 ansible_host=10.200.168.xx server_label="Analytic 11" node_map="11:v4-node-11,21:v4-node-21"
+analytic12 ansible_host=10.200.168.xx server_label="Analytic 12" node_map="12:v4-node-12,22:v4-node-22"
+analytic13 ansible_host=10.200.168.xx server_label="Analytic 13" node_map="13:v4-node-13,23:v4-node-23"

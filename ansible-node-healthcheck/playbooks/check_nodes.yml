@@ -1,0 +1,17 @@
+---
+# ==============================================================================
+# Tujuan      : Cek status seluruh node VisionAIre dari V4 Master (read-only)
+# Caller      : User (CLI)
+# Dependensi  : roles/check_master_streams
+# Main Functions: Pengganti check-analytic.sh dengan output tabel rapi & paralel
+# Side Effects: Opsional menulis report ke reports/check-<timestamp>.txt
+# ==============================================================================
+
+- name: "HEALTHCHECK | Cek Status Semua Node VisionAIre (Read-Only)"
+  hosts: v4_master
+  gather_facts: false
+  become: false
+  vars:
+    check_only: true
+  roles:
+    - check_master_streams

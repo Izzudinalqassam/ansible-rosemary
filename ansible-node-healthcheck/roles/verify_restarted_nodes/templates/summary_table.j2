@@ -1,0 +1,25 @@
+{# ============================================================================
+   Tujuan      : Template tabel ringkasan hasil restart & verifikasi ulang node
+   Caller      : roles/verify_restarted_nodes/tasks/main.yml
+   Dependensi  : Facts summary_rows, precheck_results, verify_timestamp, dry_run
+   Side Effects: None (output string ke terminal & opsional file report)
+   ============================================================================ #}
+{%- set recovered_cnt = summary_rows | selectattr('ok', 'equalto', true) | list | length -%}
+{%- set still_down_cnt = summary_rows | selectattr('ok', 'equalto', false) | list | length -%}
+{%- set total_nodes = precheck_results | length -%}
+═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+ RINGKASAN RESTART & VERIFIKASI ULANG — {{ verify_timestamp }}
+═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+{{ "%-8s" | format("NODE") }} │ {{ "%-12s" | format("SERVER") }} │ {{ "%-15s" | format("IP") }} │ {{ "%-12s" | format("COMPOSE DIR") }} │ {{ "%-6s" | format("BEFORE") }} │ {{ "%-15s" | format("ACTION") }} │ {{ "%-6s" | format("AFTER") }} │ RESULT
+─────────┼──────────────┼─────────────────┼──────────────┼────────┼─────────────────┼────────┼────────────────
+{% for r in summary_rows %}
+{{ "%-8s" | format(r.node_name) }} │ {{ "%-12s" | format(r.server_label) }} │ {{ "%-15s" | format(r.ip) }} │ {{ "%-12s" | format(r.compose_dir) }} │ {{ "%-6s" | format(r.before_code) }} │ {{ "%-15s" | format(r.action) }} │ {{ "%-6s" | format(r.after_code) }} │ {{ r.result }}
+{% endfor %}
+───────────────────────────────────────────────────────────────────────────────────────────────────────────
+{% if dry_run | bool %}
+ MODE DRY-RUN: {{ summary_rows | length }} node perlu restart (tidak ada service yang di-restart)
+{% else %}
+ TOTAL NODE: {{ total_nodes }} │ RECOVERED: {{ recovered_cnt }} │ STILL DOWN: {{ still_down_cnt }}{% if still_down_cnt > 0 %} ({{ summary_rows | selectattr('ok', 'equalto', false) | map(attribute='node_name') | join(', ') }}){% endif %}
+
+{% endif %}
+═══════════════════════════════════════════════════════════════════════════════════════════════════════════

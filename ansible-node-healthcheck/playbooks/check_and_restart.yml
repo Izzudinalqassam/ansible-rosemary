@@ -1,0 +1,31 @@
+---
+# ==============================================================================
+# Tujuan      : Playbook utama cek node VisionAIre dari Master & restart yang DOWN
+# Caller      : User (CLI) / cron
+# Dependensi  : roles/check_master_streams, roles/restart_down_nodes, roles/verify_restarted_nodes
+# Main Functions: Play 1 healthcheck di v4_master, Play 2 restart selektif, Play 3 verifikasi ulang
+# Side Effects: Me-restart docker-compose hanya untuk node yang tidak HTTP 200 & menulis report
+# ==============================================================================
+
+- name: "PHASE 1 | Healthcheck Semua Node VisionAIre dari V4 Master"
+  hosts: v4_master
+  gather_facts: false
+  become: false
+  roles:
+    - check_master_streams
+
+- name: "PHASE 2 | Restart Service Node VisionAIre yang DOWN"
+  hosts: restart_targets
+  gather_facts: false
+  become: true
+  serial: "{{ restart_serial | default(3) }}"
+  ignore_unreachable: true
+  roles:
+    - restart_down_nodes
+
+- name: "PHASE 3 | Verifikasi Ulang dari Master & Ringkasan Akhir"
+  hosts: v4_master
+  gather_facts: false
+  become: false
+  roles:
+    - verify_restarted_nodes

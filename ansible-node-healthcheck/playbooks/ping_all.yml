@@ -1,0 +1,37 @@
+---
+# ==============================================================================
+# Tujuan      : Cek konektivitas SSH & Python ke seluruh 14 server (1 Master + 13 Analytic)
+# Caller      : User (CLI)
+# Dependensi  : inventory/hosts.ini
+# Main Functions: Menjalankan ansible.builtin.ping & mencetak tabel status 14 server
+# Side Effects: None (read-only)
+# ==============================================================================
+
+- name: "PING | Uji Koneksi SSH ke Seluruh 14 Server"
+  hosts: all
+  gather_facts: false
+  become: false
+  ignore_unreachable: true
+  tasks:
+    - name: Ping host
+      ansible.builtin.ping:
+      register: ping_res
+
+    - name: Bangun & tampilkan tabel konektivitas 14 server
+      ansible.builtin.debug:
+        msg: |
+          ══════════════════════════════════════════════════════════════════════════════
+           KONEKTIVITAS SSH — 14 SERVER VISIONAIRE
+          ══════════════════════════════════════════════════════════════════════════════
+          {{ "%-12s" | format("HOST") }} │ {{ "%-13s" | format("SERVER") }} │ {{ "%-15s" | format("IP") }} │ {{ "%-10s" | format("ROLE") }} │ STATUS
+          ─────────────┼───────────────┼─────────────────┼────────────┼──────────────────
+          {% for h in (groups['v4_master'] | default([])) + (groups['analytic_nodes'] | default([])) %}
+          {% set hv = hostvars[h] %}
+          {% set pr = hv.ping_res | default({}) %}
+          {% set role_name = 'V4 Master' if h in (groups['v4_master'] | default([])) else 'Analytic' %}
+          {% set st = '[ OK ]' if (pr.ping | default('') == 'pong') else ('[ UNREACHABLE ]' if (pr.unreachable | default(false)) else '[ FAILED ]') %}
+          {{ "%-12s" | format(h) }} │ {{ "%-13s" | format(hv.server_label | default(h)) }} │ {{ "%-15s" | format(hv.ansible_host | default('-')) }} │ {{ "%-10s" | format(role_name) }} │ {{ st }}
+          {% endfor %}
+          ══════════════════════════════════════════════════════════════════════════════
+      run_once: true
+      delegate_to: localhost

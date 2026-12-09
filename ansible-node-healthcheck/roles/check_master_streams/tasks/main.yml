@@ -1,0 +1,175 @@
+---
+# ==============================================================================
+# Tujuan      : Cek HTTP status seluruh node VisionAIre dari V4 Master & tandai yang DOWN
+# Caller      : playbooks/check_and_restart.yml, playbooks/check_nodes.yml
+# Dependensi  : inventory/hosts.ini ([analytic_nodes]), templates/check_table.j2
+# Main Functions: Build node_registry, cek URL paralel via Python urllib, cetak tabel, add_host restart_targets
+# Side Effects: Set facts (precheck_results, down_nodes, down_hosts), tambah dynamic group restart_targets, opsional tulis report
+# ==============================================================================
+
+- name: Bangun daftar node VisionAIre dari inventory [analytic_nodes]
+  ansible.builtin.set_fact:
+    node_registry: >-
+      {%- set ns = namespace(items=[]) -%}
+      {%- for h in groups['analytic_nodes'] | default([]) -%}
+      {%-   set hv = hostvars[h] -%}
+      {%-   for pair in (hv.node_map | default('')).split(',') if pair | trim -%}
+      {%-     set parts = pair.split(':') -%}
+      {%-     set nid = (parts[0] | trim | int) -%}
+      {%-     set cdir = (parts[1] | default('v4-node-' ~ nid) | trim) -%}
+      {%-     set _ = ns.items.append({
+                'node_id': nid,
+                'node_name': 'node ' ~ nid,
+                'compose_dir': cdir,
+                'host': h,
+                'ip': hv.ansible_host | default(h),
+                'server_label': hv.server_label | default(h)
+              }) -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ ns.items | sort(attribute='node_id') }}
+
+- name: Parse filter target_nodes jika parameter diberikan
+  ansible.builtin.set_fact:
+    target_id_list: >-
+      {{ (target_nodes.split(',') if target_nodes is string else target_nodes)
+         | map('trim') | reject('equalto', '') | map('int') | list }}
+  when: target_nodes | default('') | string | trim | length > 0
+
+- name: Terapkan filter target_nodes ke node_registry
+  ansible.builtin.set_fact:
+    node_registry: "{{ node_registry | selectattr('node_id', 'in', target_id_list) | list }}"
+  when: target_id_list is defined
+
+- name: Validasi daftar node yang akan dicek tidak kosong
+  ansible.builtin.assert:
+    that:
+      - node_registry | length > 0
+    fail_msg: "Tidak ada node valid ditemukan (target_nodes='{{ target_nodes }}'). Periksa inventory/hosts.ini."
+
+- name: "Healthcheck endpoint V4 Master ({{ master_api_scheme }}://{{ master_api_host }}:{{ master_api_port }}{{ master_api_path_prefix }}/<id>)"
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import json, sys, time, urllib.request, urllib.error
+        from concurrent.futures import ThreadPoolExecutor
+
+        nodes = json.load(sys.stdin)
+        scheme = sys.argv[1]
+        host = sys.argv[2]
+        port = int(sys.argv[3])
+        prefix = sys.argv[4].rstrip("/")
+        timeout = float(sys.argv[5])
+        retries = max(1, int(sys.argv[6]))
+        retry_delay = float(sys.argv[7])
+        expected = int(sys.argv[8])
+        concurrency = max(1, min(int(sys.argv[9]), len(nodes)))
+
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+        def check_one(node):
+            nid = node["node_id"]
+            url = f"{scheme}://{host}:{port}{prefix}/{nid}"
+            code = 0
+            elapsed_ms = 0
+            err_hint = ""
+            for attempt in range(1, retries + 1):
+                t0 = time.monotonic()
+                try:
+                    with opener.open(url, timeout=timeout) as resp:
+                        code = int(resp.getcode())
+                        err_hint = ""
+                except urllib.error.HTTPError as e:
+                    code = int(e.code)
+                    err_hint = f"HTTP {code}"
+                except urllib.error.URLError as e:
+                    code = 0
+                    reason = str(getattr(e, "reason", e))
+                    if "timed out" in reason.lower():
+                        err_hint = "timeout"
+                    elif "refused" in reason.lower():
+                        err_hint = "refused"
+                    else:
+                        err_hint = reason[:24]
+                except Exception as e:
+                    code = 0
+                    err_hint = str(e)[:24]
+                elapsed_ms = int((time.monotonic() - t0) * 1000)
+                if code == expected:
+                    break
+                if attempt < retries:
+                    time.sleep(retry_delay)
+            out = dict(node)
+            out["url"] = url
+            out["http_code"] = code
+            out["http_code_str"] = f"{code:03d}"
+            out["latency_ms"] = elapsed_ms
+            out["ok"] = (code == expected)
+            out["error_hint"] = err_hint
+            return out
+
+        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+            results = list(pool.map(check_one, nodes))
+
+        results.sort(key=lambda r: r["node_id"])
+        print(json.dumps(results))
+      - "{{ master_api_scheme }}"
+      - "{{ master_api_host }}"
+      - "{{ master_api_port }}"
+      - "{{ master_api_path_prefix }}"
+      - "{{ healthcheck_timeout }}"
+      - "{{ healthcheck_retries }}"
+      - "{{ healthcheck_retry_delay }}"
+      - "{{ healthcheck_expected_code }}"
+      - "{{ healthcheck_concurrency }}"
+    stdin: "{{ node_registry | to_json }}"
+  register: master_check_raw
+  changed_when: false
+
+- name: Proses hasil healthcheck menjadi fakta & ringkasan per host
+  ansible.builtin.set_fact:
+    run_timestamp: "{{ lookup('pipe', 'date +\"%Y-%m-%d %H:%M:%S\"') }}"
+    run_file_ts: "{{ lookup('pipe', 'date +\"%Y%m%d-%H%M%S\"') }}"
+    precheck_results: "{{ master_check_raw.stdout | from_json }}"
+    ok_nodes: "{{ (master_check_raw.stdout | from_json) | selectattr('ok', 'equalto', true) | list }}"
+    down_nodes: "{{ (master_check_raw.stdout | from_json) | selectattr('ok', 'equalto', false) | list }}"
+    down_hosts: "{{ (master_check_raw.stdout | from_json) | selectattr('ok', 'equalto', false) | map(attribute='host') | unique | sort | list }}"
+    down_by_host: >-
+      {%- set ns = namespace(grouped={}) -%}
+      {%- for item in (master_check_raw.stdout | from_json) | selectattr('ok', 'equalto', false) -%}
+      {%-   set cur = ns.grouped.get(item.host, []) -%}
+      {%-   set _ = ns.grouped.update({ item.host: cur + [item] }) -%}
+      {%- endfor -%}
+      {{ ns.grouped }}
+
+- name: Render tabel status pre-check dari Master
+  ansible.builtin.set_fact:
+    precheck_table: "{{ lookup('template', 'check_table.j2') }}"
+
+- name: Tampilkan laporan healthcheck node dari V4 Master
+  ansible.builtin.debug:
+    msg: "{{ precheck_table }}"
+
+- name: Daftarkan analytic server yang memiliki node DOWN ke grup restart_targets
+  ansible.builtin.add_host:
+    name: "{{ item }}"
+    groups: restart_targets
+    nodes_to_restart: "{{ down_by_host[item] }}"
+  loop: "{{ down_hosts }}"
+  loop_control:
+    label: "{{ item }} ({{ down_by_host[item] | map(attribute='node_name') | join(', ') }})"
+  when:
+    - not (check_only | bool)
+    - down_hosts | length > 0
+
+- name: Simpan laporan check-only ke folder reports/
+  ansible.builtin.copy:
+    content: "{{ precheck_table }}\n"
+    dest: "{{ playbook_dir }}/../reports/check-{{ run_file_ts }}.txt"
+    mode: "0644"
+  delegate_to: localhost
+  when:
+    - check_only | bool
+    - save_report | bool

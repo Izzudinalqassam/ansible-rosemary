@@ -1,0 +1,24 @@
+---
+# ==============================================================================
+# Tujuan      : Nilai default parameter healthcheck stream dari V4 Master
+# Caller      : roles/check_master_streams/tasks/main.yml
+# Dependensi  : inventory/group_vars/all.yml
+# Main Functions: Menetapkan default endpoint, timeout, retry, dan concurrency
+# Side Effects: None
+# ==============================================================================
+
+master_api_host: "{{ ansible_host }}"
+master_api_scheme: "http"
+master_api_port: 4004
+master_api_path_prefix: "/streams"
+
+healthcheck_timeout: 5
+healthcheck_retries: 2
+healthcheck_retry_delay: 2
+healthcheck_expected_code: 200
+healthcheck_concurrency: 10
+
+check_only: false
+dry_run: false
+save_report: true
+target_nodes: ""
