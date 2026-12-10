@@ -16,7 +16,7 @@ Otomasi pengecekan kesehatan 26 node VisionAIre dari server **V4 Master** (`10.2
 | `analytic_nodes` | Analytic 5 (`analytic05`) | `10.200.168.45` | `node 5`, `node 15` | `v4-node-05`, `v4-node-15` |
 | `analytic_nodes` | Analytic 6 (`analytic06`) | `10.200.168.33` | `node 6`, `node 16` | `v4-node-06`, `v4-node-16` |
 | `analytic_nodes` | Analytic 7 (`analytic07`) | `10.200.168.47` | `node 7`, `node 17` | `v4-node-07`, `v4-node-17` |
-| `analytic_nodes` | Analytic 8 (`analytic08`) | `10.200.168.48` | `node 8`, `node 18` | `v4-node-8`, `v4-node-18` (`/home/bhayangkara`) |
+| `analytic_nodes` | Analytic 8 (`analytic08`) | `10.200.168.48` | `node 8`, `node 18` | `v4-node-8`, `v4-node-18` (`/home/your_ssh_user`) |
 | `analytic_nodes` | Analytic 9 (`analytic09`) | `10.200.168.49` | `node 9`, `node 19` | `v4-node-09`, `v4-node-19` |
 | `analytic_nodes` | Analytic 10 (`analytic10`) | `10.200.168.50` | `node 10`, `node 20` | `v4-node-10`, `v4-node-20` |
 | `analytic_nodes` | Analytic 11 (`analytic11`) | `10.200.168.51` | `node 11`, `node 21` | `v4-node-11`, `v4-node-21` |

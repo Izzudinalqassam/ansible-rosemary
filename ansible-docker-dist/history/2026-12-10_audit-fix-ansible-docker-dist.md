@@ -54,3 +54,8 @@ git checkout -- .
 - Membuat `tasks/record_failure.yml` untuk membersihkan banner OpenSSH (`Warning: Permanently added`) dan mengklasifikasikan error (`UNREACHABLE` timeout/refused/no route/reset, `sshpass rc=5/6`, disk penuh, sudo auth, tar korup, Docker error, relay unreachable) ke `report_results`.
 - Membuat `tasks/write_report.yml` dan 4 template (`templates/ping_report.txt.j2`, `templates/bali_distribute_report.txt.j2`, `templates/docker_distribute_report.txt.j2`, `templates/docker_pull_report.txt.j2`) yang menulis report ke `reports/YYYY-MM-DD/<prefix>-YYYYMMDD-HHMMSS.txt`.
 - Memasang `ignore_unreachable: true`, `block`/`rescue`, pencatatan `report_results`, dan final report play (`tags: [always, report]`) pada keempat role dan keempat playbook (`ping_all.yml`, `docker_pull.yml`, `bali_distribute.yml`, `docker_distribute.yml`).
+
+## Update 14:03 — Sanitasi username server ke placeholder example
+- Mengomentari `remote_user` di `ansible.cfg` (mengikuti `ansible_user` di `inventory/hosts.ini` yang ter-gitignore).
+- Mengganti `registry_user` di `inventory/group_vars/all.yml` menjadi `{{ lookup('env', 'DOCKER_REGISTRY_USER') | default('your_registry_user', true) }}`.
+- Mengganti seluruh username asli di `inventory/bali_ssh.cfg`, `inventory/establish_jump.sh`, dan `readme.md` menjadi `your_ssh_user` / `<YOUR_SSH_USER>` / `your_registry_user`, serta mengubah link di `SYSTEM_MAP.md` ke path relatif `./`.

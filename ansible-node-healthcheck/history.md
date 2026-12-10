@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-10 14:02 — Sanitasi username server ke placeholder example
+- **Status:** done
+- **Diubah:** `inventory/group_vars/all.yml.example`, `inventory/hosts.ini.example`, `README.md`, `history.md`, `history/2026-12-09_init-ansible-node-healthcheck.md` — mengganti username server asli pada file tracked menjadi placeholder `your_ssh_user` / `/home/your_ssh_user` (inventory lokal & `group_vars/all.yml` tetap memakai nilai asli).
+- **Blocker:** none
+- **Last State / Next Step:** Semua file tracked bersih dari username server asli.
+
 ## 2026-12-10 09:10 — Partisi folder harian otomatis untuk report (reports/YYYY-MM-DD/)
 - **Status:** done
 - **Diubah:** `roles/check_master_streams/tasks/main.yml`, `roles/verify_restarted_nodes/tasks/main.yml`, `README.md`, `SYSTEM_MAP.md` — buat folder tanggal harian (`reports/YYYY-MM-DD/`) secara otomatis saat `save_report=true` sebelum menulis `check-*.txt` dan `healthcheck-*.txt`, dengan satu sumber timestamp `run_timestamp` agar tidak skew di pergantian hari.
@@ -8,7 +14,7 @@
 
 ## 2026-12-09 13:45 — Fix compose_base_dir & nama folder node untuk analytic08
 - **Status:** done
-- **Diubah:** `inventory/hosts.ini`, `inventory/hosts.ini.example`, `README.md` — set override per-host `compose_base_dir="/home/bhayangkara"` dan `node_map="8:v4-node-8,18:v4-node-18"` khusus `analytic08` (berdasarkan hasil cek live bahwa folder compose `analytic08` berada di `/home/bhayangkara`, bukan `/data/compose`).
+- **Diubah:** `inventory/hosts.ini`, `inventory/hosts.ini.example`, `README.md` — set override per-host `compose_base_dir="/home/your_ssh_user"` dan `node_map="8:v4-node-8,18:v4-node-18"` khusus `analytic08` (berdasarkan hasil cek live bahwa folder compose `analytic08` berada di `/home/your_ssh_user`, bukan `/data/compose`).
 - **Blocker:** none
 - **Last State / Next Step:** `ansible-inventory --host analytic08` dan `--syntax-check` lulus. Siap diverifikasi ulang langsung ke `analytic08` dengan ad-hoc check.
 

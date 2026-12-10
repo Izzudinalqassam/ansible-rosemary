@@ -106,7 +106,7 @@ sudo apt install -y sshpass
 ### Install sshpass di server01 Cikeas (sekali saja)
 ```bash
 # Jalankan dari laptop:
-sshpass -p '<CIKEAS_SSH_PASSWORD>' ssh bhayangkara@10.200.168.41 \
+sshpass -p '<CIKEAS_SSH_PASSWORD>' ssh your_ssh_user@10.200.168.41 \
   "sudo apt install -y sshpass"
 ```
 
@@ -173,7 +173,7 @@ bali_servers
 
 [all:vars]
 ansible_python_interpreter=/usr/bin/python3
-ansible_user=bhayangkara
+ansible_user=your_ssh_user
 ```
 
 ### `inventory/group_vars/cikeas_servers.yml`
@@ -188,7 +188,7 @@ ansible_become_pass: "password_cikeas"
 ```yaml
 ansible_ssh_pass: "password_bali"       # Dipakai server01 saat push ke Bali
 ansible_become_pass: "password_bali"
-ansible_user: bhayangkara
+ansible_user: your_ssh_user
 ```
 
 > **Catatan:** Laptop tidak pernah SSH langsung ke Bali. Credential Bali dipakai oleh **server01** lewat `sshpass` saat menjalankan task `delegate_to: server01`.
@@ -435,7 +435,7 @@ Semua default berada di `inventory/group_vars/all.yml`:
 | `cikeas_serial` | `2` | Jumlah host Cikeas paralel per batch (`-e cikeas_serial=4`) |
 | `bali_serial` | `1` | Jumlah host Bali paralel per batch (`-e bali_serial=3`) |
 | `registry_url` | `registry.gitlab.com` | Registry untuk `docker login` |
-| `registry_user` | `maintenance@nodeflux.io` | Username registry |
+| `registry_user` | Env `DOCKER_REGISTRY_USER` (default: `your_registry_user`) | Username registry |
 | `registry_password` | Env `DOCKER_REGISTRY_PASSWORD` | Token/password registry (opsional di `source_server.yml`) |
 | `save_report` | `true` | Simpan output report ke `reports/YYYY-MM-DD/` |
 | `report_base_dir` | `{{ playbook_dir }}/../reports` | Root folder report |
@@ -466,13 +466,13 @@ Jika ada host yang `[ UNREACHABLE ]` atau `[ FAILED ]`, report menampilkan penye
 | Error | Penyebab | Solusi |
 |---|---|---|
 | `sshpass required` (di laptop) | sshpass belum install | `sudo apt install -y sshpass` |
-| `sshpass: not found` (di server01) | sshpass belum install di server01 | `sshpass -p '<CIKEAS_SSH_PASSWORD>' ssh bhayangkara@10.200.168.41 "sudo apt install -y sshpass"` |
-| `permission denied` saat SCP ke Bali | server01 tidak bisa SSH ke Bali | Cek password di `bali_servers.yml`, cek dari server01 manual: `sshpass -p '<BALI_SSH_PASSWORD>' ssh bhayangkara@10.18.200.201 echo ok` |
+| `sshpass: not found` (di server01) | sshpass belum install di server01 | `sshpass -p '<CIKEAS_SSH_PASSWORD>' ssh your_ssh_user@10.200.168.41 "sudo apt install -y sshpass"` |
+| `permission denied` saat SCP ke Bali | server01 tidak bisa SSH ke Bali | Cek password di `bali_servers.yml`, cek dari server01 manual: `sshpass -p '<BALI_SSH_PASSWORD>' ssh your_ssh_user@10.18.200.201 echo ok` |
 | `no space left` saat save | Disk `/tmp` server01 penuh | Bersihkan `/tmp` atau ganti `image_save_dir` ke partisi lain |
 | `no space left` saat SCP | Disk tujuan penuh | Cek `df -h /data/docker_images` (Cikeas) atau `df -h /tmp` (Bali), hapus file lama |
 | `docker load` gagal | File tar.gz corrupt | Hapus tar.gz di target, jalankan ulang Phase 3 |
-| `permission denied` docker | User bukan grup docker | `sudo usermod -aG docker bhayangkara` di server target |
-| Bali `unreachable` | server01 tidak bisa SSH ke Bali | Test manual dari server01: `sshpass -p '<BALI_SSH_PASSWORD>' ssh bhayangkara@10.18.200.201 echo ok` |
+| `permission denied` docker | User bukan grup docker | `sudo usermod -aG docker your_ssh_user` di server target |
+| Bali `unreachable` | server01 tidak bisa SSH ke Bali | Test manual dari server01: `sshpass -p '<BALI_SSH_PASSWORD>' ssh your_ssh_user@10.18.200.201 echo ok` |
 | `Connection reset by 10.200.168.41` | fail2ban server01 block IP | Tunggu ~10 menit, atau whitelist IP di server01 |
 
 ---

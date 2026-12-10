@@ -8,7 +8,7 @@
 # ==============================================================================
 
 # ─── SSH & Privilege Escalation ────────────────────────────────────────────────
-ansible_user: "bhayangkara"
+ansible_user: "your_ssh_user"
 ansible_ssh_pass: "CHANGE_ME"
 ansible_become_pass: "CHANGE_ME"
 ansible_python_interpreter: "/usr/bin/python3"

@@ -6,7 +6,7 @@
 # Side Effects: Buka persistent SSH connection ke server01, socket di /tmp/ansible-jump-cikeas01
 
 JUMP_HOST="10.200.168.41"
-JUMP_USER="bhayangkara"
+JUMP_USER="${JUMP_USER:-your_ssh_user}"
 JUMP_PASS="${JUMP_PASS:?Set JUMP_PASS env var before running}"
 SOCKET="/tmp/ansible-jump-cikeas01"
 

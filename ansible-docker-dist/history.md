@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-10 14:03 — Sanitasi username server ke placeholder example
+- **Status:** done
+- **Diubah:** `ansible.cfg`, `inventory/group_vars/all.yml`, `inventory/bali_ssh.cfg`, `inventory/establish_jump.sh`, `readme.md`, `SYSTEM_MAP.md` — menghapus/mengganti username server asli dan registry user menjadi placeholder (`your_ssh_user`, `DOCKER_REGISTRY_USER` / `your_registry_user`) serta mengubah link absolut di `SYSTEM_MAP.md` ke path relatif; file gitignored (`inventory/hosts.ini`, `group_vars/bali_servers.yml`, `cikeas_servers.yml`) tidak diubah.
+- **Blocker:** none
+- **Last State / Next Step:** Seluruh file tracked bersih dari username asli, eksekusi lokal tetap memakai inventory ter-gitignore.
+
 ## 2026-12-10 13:55 — Tambah sistem report partisi harian (reports/YYYY-MM-DD/) & alasan kegagalan
 - **Status:** done
 - **Diubah:** `.gitignore`, `inventory/group_vars/all.yml`, `reports/.gitkeep`, `tasks/record_failure.yml`, `tasks/write_report.yml`, `templates/*.txt.j2`, `roles/01..04/tasks/main.yml`, `playbooks/*.yml`, `SYSTEM_MAP.md`, `readme.md` — menambahkan output report tabel berpartisi harian `reports/YYYY-MM-DD/<prefix>-YYYYMMDD-HHMMSS.txt` untuk seluruh playbook beserta klasifikasi alasan `FAILED` / `UNREACHABLE` (timeout, auth `sshpass rc=5`, sudo, disk penuh, relay unreachable, dll.).

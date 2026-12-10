@@ -17,7 +17,7 @@ analytic04 ansible_host=10.200.168.xx server_label="Analytic 4"  node_map="4:v4-
 analytic05 ansible_host=10.200.168.xx server_label="Analytic 5"  node_map="5:v4-node-05,15:v4-node-15"
 analytic06 ansible_host=10.200.168.xx server_label="Analytic 6"  node_map="6:v4-node-06,16:v4-node-16"
 analytic07 ansible_host=10.200.168.xx server_label="Analytic 7"  node_map="7:v4-node-07,17:v4-node-17"
-analytic08 ansible_host=10.200.168.xx server_label="Analytic 8"  node_map="8:v4-node-8,18:v4-node-18" compose_base_dir="/home/bhayangkara"
+analytic08 ansible_host=10.200.168.xx server_label="Analytic 8"  node_map="8:v4-node-8,18:v4-node-18" compose_base_dir="/home/your_ssh_user"
 analytic09 ansible_host=10.200.168.xx server_label="Analytic 9"  node_map="9:v4-node-09,19:v4-node-19"
 analytic10 ansible_host=10.200.168.xx server_label="Analytic 10" node_map="10:v4-node-10,20:v4-node-20"
 analytic11 ansible_host=10.200.168.xx server_label="Analytic 11" node_map="11:v4-node-11,21:v4-node-21"
