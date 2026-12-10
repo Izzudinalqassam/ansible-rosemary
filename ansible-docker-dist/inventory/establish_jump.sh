@@ -1,12 +1,13 @@
 #!/bin/bash
+# LEGACY / DEPRECATED: Script ini tidak lagi digunakan oleh playbook (playbooks memakai delegate_to: server01).
 # Tujuan      : Pre-establish SSH ControlMaster ke server01 Cikeas (jumphost Bali)
-# Caller      : Jalankan sebelum ansible-playbook yang target bali_servers
+# Caller      : Manual legacy setup sebelum target bali_servers
 # Dependensi  : sshpass, ssh
 # Side Effects: Buka persistent SSH connection ke server01, socket di /tmp/ansible-jump-cikeas01
 
 JUMP_HOST="10.200.168.41"
 JUMP_USER="bhayangkara"
-JUMP_PASS="Bug4Root26"
+JUMP_PASS="${JUMP_PASS:?Set JUMP_PASS env var before running}"
 SOCKET="/tmp/ansible-jump-cikeas01"
 
 # Cek apakah socket sudah aktif

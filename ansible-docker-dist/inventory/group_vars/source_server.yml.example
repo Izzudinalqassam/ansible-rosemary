@@ -1,0 +1,9 @@
+# Tujuan      : Template group_vars/source_server.yml untuk credential registry private (opsional)
+# Caller      : Salin ke group_vars/source_server.yml (sudah di-gitignore) atau gunakan env DOCKER_REGISTRY_PASSWORD
+# Dependensi  : inventory/hosts.ini [source_server]
+# Main Tasks  : Mendefinisikan credential docker login untuk server01
+# Side Effects: None
+
+registry_url: "registry.gitlab.com"
+registry_user: "YOUR_REGISTRY_USER"
+registry_password: "YOUR_REGISTRY_PASSWORD_OR_TOKEN"

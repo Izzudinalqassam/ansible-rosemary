@@ -1,3 +1,9 @@
+# Tujuan      : Orkestrasi end-to-end distribusi Docker image ke server Cikeas dan server Bali
+# Caller      : User (CLI): ansible-playbook playbooks/docker_distribute.yml
+# Dependensi  : inventory/hosts.ini, inventory/group_vars/all.yml, roles/01..04, sshpass di server01
+# Main Tasks  : Phase 1 (Pull), Phase 2 (Save), Phase 3a/3b (Distribute Cikeas/Bali), Phase 4a/4b (Load Cikeas/Bali)
+# Side Effects: Pull & save image di server01, SCP tar.gz ke target Cikeas/Bali, docker load & cleanup tar di target
+
 ---
 # ══════════════════════════════════════════════════════════════════════════════
 # PHASE 1: Pull image di source server (server01 Cikeas)
@@ -6,9 +12,10 @@
   hosts: source_server
   become: true
   gather_facts: false
-
-  vars:
-    docker_image: "registry.gitlab.com/nodefluxio/visionaire4:4.57.51-rc1"
+  any_errors_fatal: true
+  tags:
+    - phase1
+    - pull
 
   roles:
     - 01_pull_image
@@ -21,31 +28,31 @@
   hosts: source_server
   become: true
   gather_facts: false
-
-  vars:
-    docker_image: "registry.gitlab.com/nodefluxio/visionaire4:4.57.51-rc1"
-    image_tar_filename: "visionaire4_4.57.51-rc1.tar.gz"
-    image_save_dir: "/tmp/docker_images"
+  any_errors_fatal: true
+  tags:
+    - phase2
+    - save
 
   roles:
     - 02_save_image
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# PHASE 3a: Distribute ke server Cikeas (langsung dari Ansible control node)
+# PHASE 3a: Distribute ke server Cikeas (server01 push ke server02..14)
 # ══════════════════════════════════════════════════════════════════════════════
 - name: "PHASE 3a — Distribute tar.gz ke Server Cikeas"
-  hosts: cikeas_servers
+  hosts: cikeas_servers:!source_server
   become: true
   gather_facts: false
-  serial: 2
-  max_fail_percentage: 0
+  serial: "{{ cikeas_serial | default(2) }}"
+  tags:
+    - phase3a
+    - phase3
+    - cikeas
+    - distribute
 
   vars:
-    docker_image: "registry.gitlab.com/nodefluxio/visionaire4:4.57.51-rc1"
-    image_tar_filename: "visionaire4_4.57.51-rc1.tar.gz"
-    image_save_dir: "/tmp/docker_images"
-    image_dest_dir: "/data"
+    image_dest_dir: "{{ cikeas_dest_dir }}"
 
   roles:
     - 03_distribute_image
@@ -58,71 +65,195 @@
 - name: "PHASE 3b — Distribute tar.gz ke Server Bali (via server01 sebagai perantara)"
   hosts: bali_servers
   gather_facts: false
-  serial: 3           # server01 push ke 3 Bali server sekaligus
+  serial: "{{ bali_serial | default(1) }}"
+  tags:
+    - phase3b
+    - phase3
+    - bali
+    - distribute
 
   vars:
-    image_tar_filename: "visionaire4_4.57.51-rc1.tar.gz"
-    image_save_dir: "/tmp/docker_images"
-    image_dest_dir: "/tmp"    # pakai /tmp agar tidak perlu mkdir/chown (world-writable)
+    image_dest_dir: "{{ bali_dest_dir }}"
 
   tasks:
-    - name: "Cek apakah tar sudah ada di {{ inventory_hostname }} (via server01)"
+    - name: Resolve nama source server dari inventory
+      ansible.builtin.set_fact:
+        source_server_name: "{{ groups['source_server'][0] }}"
+
+    - name: Preflight — Cek file tar.gz tersedia & tidak kosong di source server
+      ansible.builtin.stat:
+        path: "{{ image_save_dir }}/{{ image_tar_filename }}"
+      delegate_to: "{{ source_server_name }}"
+      run_once: true
+      register: source_tar_stat
+
+    - name: Fail jika file tar.gz sumber tidak ditemukan atau kosong
+      ansible.builtin.fail:
+        msg: "❌ File sumber {{ image_save_dir }}/{{ image_tar_filename }} tidak ditemukan atau kosong di {{ source_server_name }}."
+      run_once: true
+      when: not source_tar_stat.stat.exists or (source_tar_stat.stat.size | int) == 0
+
+    - name: Simpan ukuran file sumber sebagai fact
+      ansible.builtin.set_fact:
+        source_tar_size: "{{ source_tar_stat.stat.size | int }}"
+      run_once: true
+
+    - name: Preflight — Cek sshpass terinstall di source server
+      ansible.builtin.command:
+        argv:
+          - command
+          - -v
+          - sshpass
+      delegate_to: "{{ source_server_name }}"
+      run_once: true
+      register: source_sshpass_check
+      changed_when: false
+      failed_when: false
+
+    - name: Fail jika sshpass tidak tersedia di source server
+      ansible.builtin.fail:
+        msg: "❌ sshpass belum terinstall di {{ source_server_name }}. Install dulu: sudo apt install -y sshpass"
+      run_once: true
+      when: source_sshpass_check.rc != 0
+
+    - name: "Identifikasi host primer untuk IP {{ ansible_host }} (cegah race condition shared IP)"
+      ansible.builtin.set_fact:
+        _primary_host_for_ip: >-
+          {%- set ns = namespace(first='') -%}
+          {%- for h in (ansible_play_hosts_all | sort) -%}
+            {%- if not ns.first and (hostvars[h].ansible_host | default(h)) == (ansible_host | default(inventory_hostname)) -%}
+              {%- set ns.first = h -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.first }}
+
+    - name: "⏭️  Skip SCP alias shared IP — {{ inventory_hostname }} ({{ ansible_host }} ditangani oleh {{ _primary_host_for_ip }})"
+      ansible.builtin.debug:
+        msg: "Host {{ inventory_hostname }} berbagi IP {{ ansible_host }} dengan {{ _primary_host_for_ip }}, skip SCP duplikat."
+      when: _primary_host_for_ip != inventory_hostname
+
+    - name: "Cek ukuran file & free disk di {{ inventory_hostname }} (via {{ source_server_name }})"
       ansible.builtin.shell: |
-        sshpass -p "{{ ansible_ssh_pass }}" ssh \
-          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-          {{ ansible_user }}@{{ ansible_host }} \
-          "test -f {{ image_dest_dir }}/{{ image_tar_filename }} && echo EXISTS || echo NOT_EXISTS"
-      delegate_to: server01
+        set -euo pipefail
+        REMOTE_CMD="SIZE=\$(stat -c %s {{ (image_dest_dir ~ '/' ~ image_tar_filename) | quote }} 2>/dev/null || echo 0); AVAIL=\$(df -B1 --output=avail {{ image_dest_dir | quote }} | tail -n 1 | tr -d '[:space:]'); echo SIZE=\$SIZE; echo AVAIL=\$AVAIL"
+        sshpass -e ssh {{ ssh_common_opts }} {{ (ansible_user ~ '@' ~ ansible_host) | quote }} "$REMOTE_CMD"
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ ansible_ssh_pass }}"
+      delegate_to: "{{ source_server_name }}"
+      no_log: true
+      when: _primary_host_for_ip == inventory_hostname
       register: bali_file_check
       changed_when: false
 
-    - name: "⏭️  Skip SCP — file sudah ada di {{ inventory_hostname }}"
-      ansible.builtin.debug:
-        msg: "File {{ image_tar_filename }} sudah ada di {{ inventory_hostname }} ({{ ansible_host }}), skip SCP."
-      when: "'EXISTS' in bali_file_check.stdout"
+    - name: Parse hasil cek ukuran & disk di {{ inventory_hostname }}
+      ansible.builtin.set_fact:
+        _bali_remote_size: "{{ ((bali_file_check.stdout | regex_findall('(?m)^SIZE=(\\d+)$')) or ['0']) | first | int }}"
+        _bali_remote_avail: "{{ ((bali_file_check.stdout | regex_findall('(?m)^AVAIL=(\\d+)$')) or ['0']) | first | int }}"
+      when: _primary_host_for_ip == inventory_hostname
 
-    - name: "📤 SCP tar.gz: server01 → {{ inventory_hostname }} ({{ ansible_host }})"
+    - name: "⏭️  Skip SCP — file sudah ada dengan ukuran identik di {{ inventory_hostname }}"
+      ansible.builtin.debug:
+        msg: "File {{ image_tar_filename }} sudah ada di {{ inventory_hostname }} ({{ ansible_host }}, {{ source_tar_size }} bytes), skip SCP."
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (_bali_remote_size | int) == (source_tar_size | int)
+
+    - name: "Fail jika disk space di {{ inventory_hostname }}:{{ image_dest_dir }} tidak cukup"
+      ansible.builtin.fail:
+        msg: >-
+          ❌ Disk space di {{ inventory_hostname }}:{{ image_dest_dir }}
+          ({{ ((_bali_remote_avail | int) / 1024 / 1024) | round(1) }} MB) tidak cukup;
+          butuh minimal {{ (((source_tar_size | int) + 104857600) / 1024 / 1024) | round(1) }} MB.
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (_bali_remote_size | int) != (source_tar_size | int)
+        - (_bali_remote_avail | int) < ((source_tar_size | int) + 104857600)
+
+    - name: "📤 SCP tar.gz ke .tmp: {{ source_server_name }} → {{ inventory_hostname }} ({{ ansible_host }})"
       ansible.builtin.shell: |
-        sshpass -p "{{ ansible_ssh_pass }}" scp \
-          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-          {{ image_save_dir }}/{{ image_tar_filename }} \
-          {{ ansible_user }}@{{ ansible_host }}:{{ image_dest_dir }}/{{ image_tar_filename }}
-      delegate_to: server01
-      when: "'NOT_EXISTS' in bali_file_check.stdout"
+        set -euo pipefail
+        sshpass -e scp {{ ssh_common_opts }} \
+          {{ (image_save_dir ~ '/' ~ image_tar_filename) | quote }} \
+          {{ (ansible_user ~ '@' ~ ansible_host ~ ':' ~ image_dest_dir ~ '/' ~ image_tar_filename ~ '.tmp') | quote }}
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ ansible_ssh_pass }}"
+      delegate_to: "{{ source_server_name }}"
+      no_log: true
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (_bali_remote_size | int) != (source_tar_size | int)
       async: 3600
       poll: 15
       register: bali_scp_result
 
-    - name: "✅ SCP selesai — {{ inventory_hostname }}"
+    - name: "Finalize atomik & verifikasi ukuran file di {{ inventory_hostname }} (via {{ source_server_name }})"
+      ansible.builtin.shell: |
+        set -euo pipefail
+        REMOTE_CMD="mv -f {{ (image_dest_dir ~ '/' ~ image_tar_filename ~ '.tmp') | quote }} {{ (image_dest_dir ~ '/' ~ image_tar_filename) | quote }} && stat -c %s {{ (image_dest_dir ~ '/' ~ image_tar_filename) | quote }}"
+        FINAL_SIZE=$(sshpass -e ssh {{ ssh_common_opts }} {{ (ansible_user ~ '@' ~ ansible_host) | quote }} "$REMOTE_CMD")
+        echo "SIZE=$FINAL_SIZE"
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ ansible_ssh_pass }}"
+      delegate_to: "{{ source_server_name }}"
+      no_log: true
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (_bali_remote_size | int) != (source_tar_size | int)
+      register: bali_verify_result
+
+    - name: "Fail jika ukuran file di {{ inventory_hostname }} tidak cocok setelah SCP"
+      ansible.builtin.fail:
+        msg: >-
+          ❌ Verifikasi ukuran gagal di {{ inventory_hostname }} ({{ ansible_host }}):
+          actual={{ ((bali_verify_result.stdout | regex_findall('(?m)^SIZE=(\\d+)$')) or ['0']) | first }},
+          expected={{ source_tar_size }}.
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (_bali_remote_size | int) != (source_tar_size | int)
+        - (((bali_verify_result.stdout | regex_findall('(?m)^SIZE=(\\d+)$')) or ['0']) | first | int) != (source_tar_size | int)
+
+    - name: "✅ SCP & verifikasi selesai — {{ inventory_hostname }}"
       ansible.builtin.debug:
-        msg: "SCP berhasil ke {{ inventory_hostname }} ({{ ansible_host }}) → {{ image_dest_dir }}/{{ image_tar_filename }}"
-      when: "'NOT_EXISTS' in bali_file_check.stdout and bali_scp_result.changed"
+        msg: "SCP terverifikasi ke {{ inventory_hostname }} ({{ ansible_host }}) → {{ image_dest_dir }}/{{ image_tar_filename }} ({{ source_tar_size }} bytes)"
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (_bali_remote_size | int) != (source_tar_size | int)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PHASE 4a: Load image di server Cikeas (langsung dari Ansible control node)
 # ══════════════════════════════════════════════════════════════════════════════
 - name: "PHASE 4a — Load Docker Image di Server Cikeas"
-  hosts: cikeas_servers
+  hosts: cikeas_servers:!source_server
   become: true
   gather_facts: false
-  serial: 2
-  max_fail_percentage: 0
+  serial: "{{ cikeas_serial | default(2) }}"
+  tags:
+    - phase4a
+    - phase4
+    - cikeas
+    - load
 
   vars:
-    docker_image: "registry.gitlab.com/nodefluxio/visionaire4:4.57.51-rc1"
-    image_tar_filename: "visionaire4_4.57.51-rc1.tar.gz"
-    image_dest_dir: "/data"
-    cleanup_tar: true
+    image_dest_dir: "{{ cikeas_dest_dir }}"
 
   roles:
     - 04_load_image
 
   post_tasks:
     - name: "Final — Verifikasi image di {{ inventory_hostname }}"
-      ansible.builtin.command: >
-        docker images --format
-        "{% raw %}{{.Repository}}:{{.Tag}}\t{{.ID}}\t{{.Size}}{% endraw %}"
+      ansible.builtin.command:
+        argv:
+          - docker
+          - images
+          - --format
+          - "{% raw %}{{.Repository}}:{{.Tag}}\t{{.ID}}\t{{.Size}}{% endraw %}"
       register: final_images
       changed_when: false
 
@@ -137,54 +268,135 @@
 - name: "PHASE 4b — Load Docker Image di Server Bali (via server01 sebagai perantara)"
   hosts: bali_servers
   gather_facts: false
-  serial: 3
+  serial: "{{ bali_serial | default(1) }}"
+  tags:
+    - phase4b
+    - phase4
+    - bali
+    - load
 
   vars:
-    docker_image: "registry.gitlab.com/nodefluxio/visionaire4:4.57.51-rc1"
-    image_tar_filename: "visionaire4_4.57.51-rc1.tar.gz"
-    image_dest_dir: "/tmp"    # sesuai Phase 3b, tar di /tmp
-    cleanup_tar: true          # wajib true — hapus tar dari /tmp setelah load
+    image_dest_dir: "{{ bali_dest_dir }}"
 
   tasks:
-    - name: "Cek image sudah di-load di {{ inventory_hostname }} (via server01)"
+    - name: Resolve nama source server dari inventory
+      ansible.builtin.set_fact:
+        source_server_name: "{{ groups['source_server'][0] }}"
+
+    - name: Preflight — Cek sshpass terinstall di source server
+      ansible.builtin.command:
+        argv:
+          - command
+          - -v
+          - sshpass
+      delegate_to: "{{ source_server_name }}"
+      run_once: true
+      register: source_sshpass_check
+      changed_when: false
+      failed_when: false
+
+    - name: Fail jika sshpass tidak tersedia di source server
+      ansible.builtin.fail:
+        msg: "❌ sshpass belum terinstall di {{ source_server_name }}. Install dulu: sudo apt install -y sshpass"
+      run_once: true
+      when: source_sshpass_check.rc != 0
+
+    - name: "Identifikasi host primer untuk IP {{ ansible_host }} (cegah race condition shared IP)"
+      ansible.builtin.set_fact:
+        _primary_host_for_ip: >-
+          {%- set ns = namespace(first='') -%}
+          {%- for h in (ansible_play_hosts_all | sort) -%}
+            {%- if not ns.first and (hostvars[h].ansible_host | default(h)) == (ansible_host | default(inventory_hostname)) -%}
+              {%- set ns.first = h -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.first }}
+
+    - name: "⏭️  Skip docker load alias shared IP — {{ inventory_hostname }} ({{ ansible_host }} ditangani oleh {{ _primary_host_for_ip }})"
+      ansible.builtin.debug:
+        msg: "Host {{ inventory_hostname }} berbagi IP {{ ansible_host }} dengan {{ _primary_host_for_ip }}, skip docker load duplikat."
+      when: _primary_host_for_ip != inventory_hostname
+
+    - name: "Cek image sudah di-load di {{ inventory_hostname }} (via {{ source_server_name }})"
       ansible.builtin.shell: |
-        sshpass -p "{{ ansible_ssh_pass }}" ssh \
-          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-          {{ ansible_user }}@{{ ansible_host }} \
-          "echo '{{ ansible_ssh_pass }}' | sudo -S docker image inspect {{ docker_image }} > /dev/null 2>&1 && echo LOADED || echo NOT_LOADED"
-      delegate_to: server01
+        set -euo pipefail
+        printf '%s\n' "$SUDO_PASS" | sshpass -e ssh {{ ssh_common_opts }} \
+          {{ (ansible_user ~ '@' ~ ansible_host) | quote }} \
+          "sudo -S -p '' sh -c 'docker image inspect \"\$1\" >/dev/null 2>&1 && echo IMAGE_LOADED || echo IMAGE_MISSING' _ {{ docker_image | quote }}"
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ ansible_ssh_pass }}"
+        SUDO_PASS: "{{ ansible_become_pass | default(ansible_ssh_pass) }}"
+      delegate_to: "{{ source_server_name }}"
+      no_log: true
+      when: _primary_host_for_ip == inventory_hostname
       register: bali_image_check
       changed_when: false
 
     - name: "⏭️  Image sudah ada di {{ inventory_hostname }}, skip load"
       ansible.builtin.debug:
         msg: "Image {{ docker_image }} sudah ada di {{ inventory_hostname }}, skip."
-      when: "'LOADED' in bali_image_check.stdout"
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (bali_image_check.stdout | trim) == 'IMAGE_LOADED'
 
-    - name: "⏳ Docker load di {{ inventory_hostname }} (via server01)"
+    - name: "⏳ Docker load di {{ inventory_hostname }} (via {{ source_server_name }})"
       ansible.builtin.shell: |
-        sshpass -p "{{ ansible_ssh_pass }}" ssh \
-          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-          {{ ansible_user }}@{{ ansible_host }} \
-          "echo '{{ ansible_ssh_pass }}' | sudo -S docker load -i {{ image_dest_dir }}/{{ image_tar_filename }}"
-      delegate_to: server01
-      when: "'NOT_LOADED' in bali_image_check.stdout"
+        set -euo pipefail
+        printf '%s\n' "$SUDO_PASS" | sshpass -e ssh {{ ssh_common_opts }} \
+          {{ (ansible_user ~ '@' ~ ansible_host) | quote }} \
+          "sudo -S -p '' sh -c 'test -s \"\$1\" && docker load -i \"\$1\"' _ {{ (image_dest_dir ~ '/' ~ image_tar_filename) | quote }}"
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ ansible_ssh_pass }}"
+        SUDO_PASS: "{{ ansible_become_pass | default(ansible_ssh_pass) }}"
+      delegate_to: "{{ source_server_name }}"
+      no_log: true
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (bali_image_check.stdout | trim) == 'IMAGE_MISSING'
       async: 1800
       poll: 15
       register: bali_load_result
 
-    - name: "✅ Load selesai — {{ inventory_hostname }}"
-      ansible.builtin.debug:
-        msg: "🐳 {{ inventory_hostname }} ({{ ansible_host }}) | {{ bali_load_result.stdout_lines | default(['Image loaded']) | join(' ') }}"
-      when: "'NOT_LOADED' in bali_image_check.stdout"
-
-    - name: "🧹 Hapus tar.gz di {{ inventory_hostname }} setelah load"
+    - name: "Verifikasi image tersimpan setelah load di {{ inventory_hostname }} (via {{ source_server_name }})"
       ansible.builtin.shell: |
-        sshpass -p "{{ ansible_ssh_pass }}" ssh \
-          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-          {{ ansible_user }}@{{ ansible_host }} \
-          "echo '{{ ansible_ssh_pass }}' | sudo -S rm -f {{ image_dest_dir }}/{{ image_tar_filename }}"
-      delegate_to: server01
+        set -euo pipefail
+        printf '%s\n' "$SUDO_PASS" | sshpass -e ssh {{ ssh_common_opts }} \
+          {{ (ansible_user ~ '@' ~ ansible_host) | quote }} \
+          "sudo -S -p '' sh -c 'docker image inspect \"\$1\" >/dev/null 2>&1 && docker images \"\$1\" --format \"{{ '{{.Repository}}:{{.Tag}} | Size: {{.Size}}' }}\"' _ {{ docker_image | quote }}"
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ ansible_ssh_pass }}"
+        SUDO_PASS: "{{ ansible_become_pass | default(ansible_ssh_pass) }}"
+      delegate_to: "{{ source_server_name }}"
+      no_log: true
+      when: _primary_host_for_ip == inventory_hostname
+      register: bali_verify_load
+      changed_when: false
+
+    - name: "✅ Verifikasi image selesai — {{ inventory_hostname }}"
+      ansible.builtin.debug:
+        msg: "🐳 {{ inventory_hostname }} ({{ ansible_host }}) | {{ bali_verify_load.stdout | trim }}"
+      when: _primary_host_for_ip == inventory_hostname
+
+    - name: "🧹 Hapus tar.gz & sisa .tmp di {{ inventory_hostname }} setelah verifikasi"
+      ansible.builtin.shell: |
+        set -euo pipefail
+        printf '%s\n' "$SUDO_PASS" | sshpass -e ssh {{ ssh_common_opts }} \
+          {{ (ansible_user ~ '@' ~ ansible_host) | quote }} \
+          "sudo -S -p '' rm -f {{ (image_dest_dir ~ '/' ~ image_tar_filename) | quote }} {{ (image_dest_dir ~ '/' ~ image_tar_filename ~ '.tmp') | quote }}"
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ ansible_ssh_pass }}"
+        SUDO_PASS: "{{ ansible_become_pass | default(ansible_ssh_pass) }}"
+      delegate_to: "{{ source_server_name }}"
+      no_log: true
       when:
-        - "'NOT_LOADED' in bali_image_check.stdout"
+        - _primary_host_for_ip == inventory_hostname
+        - bali_verify_load.rc == 0
         - cleanup_tar | default(false) | bool

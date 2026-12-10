@@ -1,3 +1,9 @@
+# Tujuan      : Menyimpan Docker image menjadi arsip .tar.gz secara atomik di source server
+# Caller      : playbooks/docker_distribute.yml (Phase 2)
+# Dependensi  : Docker Engine, gzip, bash, disk space memadai di image_save_dir
+# Main Tasks  : Buat direktori simpan, cek disk space, docker save | gzip dengan pipefail ke .tmp lalu mv atomik, verifikasi ukuran
+# Side Effects: Menulis file arsip .tar.gz ke {{ image_save_dir }} pada source server
+
 ---
 # ─── Pastikan direktori temp ada ─────────────────────────────────────────────
 - name: Buat direktori temp untuk menyimpan image tar
@@ -8,46 +14,97 @@
     group: root
     mode: '0755'
 
-# ─── Cek apakah tar.gz sudah ada ─────────────────────────────────────────────
+# ─── Cek apakah tar.gz sudah ada dan valid ───────────────────────────────────
 - name: Cek apakah file tar.gz sudah ada
   ansible.builtin.stat:
     path: "{{ image_save_dir }}/{{ image_tar_filename }}"
   register: tar_file_stat
 
+- name: Tentukan apakah perlu menjalankan save image
+  ansible.builtin.set_fact:
+    _need_save: "{{ (not tar_file_stat.stat.exists) or ((tar_file_stat.stat.size | int) == 0) or (force_save | default(false) | bool) }}"
+
 - name: File tar.gz sudah ada, skip save
   ansible.builtin.debug:
-    msg: "⏭️  File {{ image_tar_filename }} sudah ada di {{ image_save_dir }}, skip save."
-  when: tar_file_stat.stat.exists
+    msg: "⏭️  File {{ image_tar_filename }} sudah ada di {{ image_save_dir }} ({{ (tar_file_stat.stat.size / 1024 / 1024 / 1024) | round(2) }} GB), skip save."
+  when: not (_need_save | bool)
 
-# ─── Save image ke tar lalu compress ke .gz ──────────────────────────────────
-- name: Save Docker image ke tar (ini butuh waktu, image besar)
+# ─── Cek ukuran image & free disk space sebelum save ─────────────────────────
+- name: Ambil ukuran uncompressed Docker image
+  ansible.builtin.command:
+    argv:
+      - docker
+      - image
+      - inspect
+      - "{{ docker_image }}"
+      - --format
+      - "{% raw %}{{.Size}}{% endraw %}"
+  register: image_size_check
+  changed_when: false
+  when: _need_save | bool
+
+- name: Cek free disk space di {{ image_save_dir }}
+  ansible.builtin.command:
+    argv:
+      - df
+      - -B1
+      - --output=avail
+      - "{{ image_save_dir }}"
+  register: save_df
+  changed_when: false
+  when: _need_save | bool
+
+- name: Fail jika disk space di {{ image_save_dir }} tidak cukup untuk save
+  ansible.builtin.fail:
+    msg: >-
+      ❌ Disk space di {{ image_save_dir }} ({{ ((save_df.stdout_lines[-1] | trim | int) / 1024 / 1024) | round(1) }} MB)
+      kurang dari batas aman minimum
+      ({{ ([((image_size_check.stdout | trim | int) * 0.5) | int, 536870912] | max / 1024 / 1024) | round(1) }} MB).
+  when:
+    - _need_save | bool
+    - (save_df.stdout_lines[-1] | trim | int) < ([((image_size_check.stdout | trim | int) * 0.5) | int, 536870912] | max)
+
+# ─── Save image ke tar lalu compress ke .gz secara atomik ────────────────────
+- name: Save Docker image ke tar.gz secara atomik (pipefail + tmp file)
   ansible.builtin.shell: |
+    set -euo pipefail
+    TMP_FILE={{ (image_save_dir ~ '/' ~ image_tar_filename ~ '.tmp') | quote }}
+    FINAL_FILE={{ (image_save_dir ~ '/' ~ image_tar_filename) | quote }}
+    trap 'rm -f "$TMP_FILE"' ERR
     echo "🗜️  Menyimpan image {{ docker_image }} ..."
-    docker save {{ docker_image }} | gzip > {{ image_save_dir }}/{{ image_tar_filename }}
-    echo "✅ Selesai: $(du -sh {{ image_save_dir }}/{{ image_tar_filename }} | cut -f1)"
+    docker save {{ docker_image | quote }} | gzip > "$TMP_FILE"
+    test -s "$TMP_FILE"
+    chmod 0644 "$TMP_FILE"
+    mv -f "$TMP_FILE" "$FINAL_FILE"
+    echo "✅ Selesai: $(du -sh "$FINAL_FILE" | cut -f1)"
+  args:
+    executable: /bin/bash
   register: save_result
-  when: not tar_file_stat.stat.exists
+  when: _need_save | bool
   async: 1800      # timeout 30 menit
   poll: 15         # cek progress tiap 15 detik
 
 - name: Tampilkan output save
   ansible.builtin.debug:
     msg: "{{ save_result.stdout_lines }}"
-  when: not tar_file_stat.stat.exists and save_result is defined
+  when:
+    - _need_save | bool
+    - save_result is defined
+    - save_result.stdout_lines is defined
 
-# ─── Verifikasi file tar.gz terbuat ──────────────────────────────────────────
+# ─── Verifikasi file tar.gz terbuat (fail sebelum debug ukuran) ─────────────
 - name: Cek ukuran file tar.gz yang tersimpan
   ansible.builtin.stat:
     path: "{{ image_save_dir }}/{{ image_tar_filename }}"
   register: tar_file_final
+
+- name: Gagal jika file tar.gz tidak terbuat atau kosong
+  ansible.builtin.fail:
+    msg: "❌ File tar.gz tidak ditemukan atau kosong setelah proses save! Cek disk space di source server."
+  when: not tar_file_final.stat.exists or (tar_file_final.stat.size | int) == 0
 
 - name: Tampilkan info file tar.gz
   ansible.builtin.debug:
     msg: >
       📦 File tersimpan: {{ image_save_dir }}/{{ image_tar_filename }}
       | Ukuran: {{ (tar_file_final.stat.size / 1024 / 1024 / 1024) | round(2) }} GB
-
-- name: Gagal jika file tar.gz tidak terbuat
-  ansible.builtin.fail:
-    msg: "❌ File tar.gz tidak ditemukan setelah proses save! Cek disk space di source server."
-  when: not tar_file_final.stat.exists

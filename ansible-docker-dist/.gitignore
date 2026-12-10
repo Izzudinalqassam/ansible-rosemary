@@ -4,8 +4,11 @@
 # Main Functions: None
 # Side Effects: None
 
-# Ignore actual inventory containing passwords
+# Ignore actual inventory and group_vars containing credentials
 inventory/hosts.ini
+inventory/group_vars/cikeas_servers.yml
+inventory/group_vars/bali_servers.yml
+inventory/group_vars/source_server.yml
 
 # Ignore Ansible retry files
 *.retry

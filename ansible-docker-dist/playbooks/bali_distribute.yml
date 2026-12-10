@@ -1,103 +1,209 @@
+# Tujuan      : SCP tar.gz dari server01 Cikeas ke semua server Bali secara serial & atomik
+# Caller      : User (CLI): ansible-playbook playbooks/bali_distribute.yml
+# Dependensi  : inventory/hosts.ini, inventory/group_vars/all.yml, group_vars/bali_servers.yml, sshpass di server01
+# Main Tasks  : Phase 1 (Cek tar.gz di source server), Phase 2 (Dedup shared IP, cek ukuran/disk, SCP ke .tmp, mv atomik & verifikasi)
+# Side Effects: Mengirim file arsip .tar.gz ke {{ image_dest_dir }} di tiap server Bali
+
 ---
 # ══════════════════════════════════════════════════════════════════════════════
-# Playbook   : bali_distribute.yml
-# Tujuan     : SCP tar.gz dari server01 Cikeas ke semua bali server (satu per satu)
-# Caller     : User (CLI)
-# Dependensi : group_vars/bali_servers.yml (credential SSH Bali)
-# Side Effects: SCP file ke /tmp di tiap bali server
-#
-# Arsitektur :
-#   Laptop ──SSH──▶ server01 (Cikeas) ──SCP satu per satu──▶ bali01..bali19
-#                   (delegate_to: server01, serial: 1)
-#
-# Cara pakai :
-#   # SCP ke semua bali server
-#   ansible-playbook playbooks/bali_distribute.yml
-#
-#   # SCP ke bali tertentu saja
-#   ansible-playbook playbooks/bali_distribute.yml --limit bali05,bali06
-#
-#   # Ganti nama file tar via extra vars
-#   ansible-playbook playbooks/bali_distribute.yml \
-#     -e "image_tar_filename=visionaire4_4.57.52.tar.gz"
+# PHASE 1: Cek file tar.gz tersedia di source server (server01)
 # ══════════════════════════════════════════════════════════════════════════════
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# PHASE 1: Cek file tar.gz tersedia di server01 (source)
-# ══════════════════════════════════════════════════════════════════════════════
-- name: "PHASE 1 — Cek file tar.gz tersedia di server01 (Cikeas)"
+- name: "PHASE 1 — Cek file tar.gz tersedia di source server"
   hosts: source_server
   become: true
   gather_facts: false
+  any_errors_fatal: true
+  tags:
+    - phase1
+    - check
 
   vars:
-    image_tar_filename: "visionaire4_4.57.51-rc1.tar.gz"
-    image_source_dir: "/tmp/docker_images"
+    image_source_dir: "{{ image_save_dir }}"
 
   tasks:
-    - name: "Cek file {{ image_tar_filename }} ada di server01"
-      ansible.builtin.shell: |
-        test -f {{ image_source_dir }}/{{ image_tar_filename }} && echo EXISTS || echo NOT_EXISTS
+    - name: "Cek file {{ image_tar_filename }} ada & tidak kosong di {{ inventory_hostname }}"
+      ansible.builtin.stat:
+        path: "{{ image_source_dir }}/{{ image_tar_filename }}"
       register: source_file_check
-      changed_when: false
 
-    - name: "❌ File tidak ditemukan di server01"
+    - name: "❌ File tidak ditemukan atau kosong di source server"
       ansible.builtin.fail:
         msg: |
-          File {{ image_source_dir }}/{{ image_tar_filename }} tidak ditemukan di server01 (10.200.168.41).
-          Pastikan Phase 2 (save image) sudah dijalankan terlebih dahulu.
-          Atau jalankan: ansible-playbook playbooks/docker_distribute.yml --tags phase1,phase2
-      when: "'NOT_EXISTS' in source_file_check.stdout"
+          File {{ image_source_dir }}/{{ image_tar_filename }} tidak ditemukan atau kosong di {{ inventory_hostname }} ({{ ansible_host }}).
+          Pastikan Phase 2 (save image) sudah dijalankan terlebih dahulu:
+          ansible-playbook playbooks/docker_distribute.yml --tags phase1,phase2
+      when: not source_file_check.stat.exists or (source_file_check.stat.size | int) == 0
 
-    - name: "✅ File ditemukan di server01, siap di-SCP ke Bali"
+    - name: "✅ File ditemukan di source server, siap di-SCP ke Bali"
       ansible.builtin.debug:
-        msg: "{{ image_source_dir }}/{{ image_tar_filename }} tersedia. Mulai distribusi ke semua bali server..."
+        msg: >-
+          {{ image_source_dir }}/{{ image_tar_filename }} tersedia
+          ({{ (source_file_check.stat.size / 1024 / 1024 / 1024) | round(2) }} GB).
+          Mulai distribusi ke Bali...
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# PHASE 2: SCP tar.gz dari server01 → tiap bali server, satu per satu
-# serial: 1 supaya network tidak jebol
+# PHASE 2: SCP tar.gz dari source server → tiap bali server, satu per satu
 # ══════════════════════════════════════════════════════════════════════════════
-- name: "PHASE 2 — SCP tar.gz: server01 → bali servers (serial satu per satu)"
+- name: "PHASE 2 — SCP tar.gz: server01 → bali servers (serial default 1)"
   hosts: bali_servers
   gather_facts: false
-  serial: 1    # ← satu per satu, jaga network
+  serial: "{{ bali_serial | default(1) }}"
+  tags:
+    - phase2
+    - scp
+    - bali
 
   vars:
-    image_tar_filename: "visionaire4_4.57.51-rc1.tar.gz"
-    image_source_dir: "/tmp/docker_images"   # lokasi file di server01
-    image_dest_dir: "/tmp"                   # tujuan di tiap bali server
+    image_source_dir: "{{ image_save_dir }}"
+    image_dest_dir: "{{ bali_dest_dir }}"
 
   tasks:
-    - name: "Cek apakah tar sudah ada di {{ inventory_hostname }} ({{ ansible_host }})"
+    - name: Resolve nama source server dari inventory
+      ansible.builtin.set_fact:
+        source_server_name: "{{ groups['source_server'][0] }}"
+
+    - name: Preflight — Ambil ukuran file sumber di {{ source_server_name }}
+      ansible.builtin.stat:
+        path: "{{ image_source_dir }}/{{ image_tar_filename }}"
+      delegate_to: "{{ source_server_name }}"
+      run_once: true
+      register: source_tar_stat
+
+    - name: Fail jika file tar.gz sumber tidak ditemukan atau kosong
+      ansible.builtin.fail:
+        msg: "❌ File sumber {{ image_source_dir }}/{{ image_tar_filename }} tidak ditemukan atau kosong di {{ source_server_name }}."
+      run_once: true
+      when: not source_tar_stat.stat.exists or (source_tar_stat.stat.size | int) == 0
+
+    - name: Simpan ukuran file sumber sebagai fact
+      ansible.builtin.set_fact:
+        source_tar_size: "{{ source_tar_stat.stat.size | int }}"
+      run_once: true
+
+    - name: Preflight — Cek sshpass terinstall di {{ source_server_name }}
+      ansible.builtin.command:
+        argv:
+          - command
+          - -v
+          - sshpass
+      delegate_to: "{{ source_server_name }}"
+      run_once: true
+      register: source_sshpass_check
+      changed_when: false
+      failed_when: false
+
+    - name: Fail jika sshpass tidak tersedia di {{ source_server_name }}
+      ansible.builtin.fail:
+        msg: "❌ sshpass belum terinstall di {{ source_server_name }}. Install dulu: sudo apt install -y sshpass"
+      run_once: true
+      when: source_sshpass_check.rc != 0
+
+    - name: "Identifikasi host primer untuk IP {{ ansible_host }} (cegah race condition shared IP)"
+      ansible.builtin.set_fact:
+        _primary_host_for_ip: >-
+          {%- set ns = namespace(first='') -%}
+          {%- for h in (ansible_play_hosts_all | sort) -%}
+            {%- if not ns.first and (hostvars[h].ansible_host | default(h)) == (ansible_host | default(inventory_hostname)) -%}
+              {%- set ns.first = h -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.first }}
+
+    - name: "⏭️  Skip SCP alias shared IP — {{ inventory_hostname }} ({{ ansible_host }} ditangani oleh {{ _primary_host_for_ip }})"
+      ansible.builtin.debug:
+        msg: "Host {{ inventory_hostname }} berbagi IP {{ ansible_host }} dengan {{ _primary_host_for_ip }}, skip SCP duplikat."
+      when: _primary_host_for_ip != inventory_hostname
+
+    - name: "Cek ukuran file & free disk di {{ inventory_hostname }} ({{ ansible_host }})"
       ansible.builtin.shell: |
-        sshpass -p "{{ ansible_ssh_pass }}" ssh \
-          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-          {{ ansible_user }}@{{ ansible_host }} \
-          "test -f {{ image_dest_dir }}/{{ image_tar_filename }} && echo EXISTS || echo NOT_EXISTS"
-      delegate_to: server01
+        set -euo pipefail
+        REMOTE_CMD="SIZE=\$(stat -c %s {{ (image_dest_dir ~ '/' ~ image_tar_filename) | quote }} 2>/dev/null || echo 0); AVAIL=\$(df -B1 --output=avail {{ image_dest_dir | quote }} | tail -n 1 | tr -d '[:space:]'); echo SIZE=\$SIZE; echo AVAIL=\$AVAIL"
+        sshpass -e ssh {{ ssh_common_opts }} {{ (ansible_user ~ '@' ~ ansible_host) | quote }} "$REMOTE_CMD"
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ ansible_ssh_pass }}"
+      delegate_to: "{{ source_server_name }}"
+      no_log: true
+      when: _primary_host_for_ip == inventory_hostname
       register: bali_file_check
       changed_when: false
 
-    - name: "⏭️  Skip SCP — file sudah ada di {{ inventory_hostname }}"
-      ansible.builtin.debug:
-        msg: "File {{ image_tar_filename }} sudah ada di {{ inventory_hostname }} ({{ ansible_host }}), skip SCP."
-      when: "'EXISTS' in bali_file_check.stdout"
+    - name: Parse hasil cek ukuran & disk di {{ inventory_hostname }}
+      ansible.builtin.set_fact:
+        _bali_remote_size: "{{ ((bali_file_check.stdout | regex_findall('(?m)^SIZE=(\\d+)$')) or ['0']) | first | int }}"
+        _bali_remote_avail: "{{ ((bali_file_check.stdout | regex_findall('(?m)^AVAIL=(\\d+)$')) or ['0']) | first | int }}"
+      when: _primary_host_for_ip == inventory_hostname
 
-    - name: "📤 SCP tar.gz: server01 → {{ inventory_hostname }} ({{ ansible_host }})"
+    - name: "⏭️  Skip SCP — file sudah ada dengan ukuran identik di {{ inventory_hostname }}"
+      ansible.builtin.debug:
+        msg: "File {{ image_tar_filename }} sudah ada di {{ inventory_hostname }} ({{ ansible_host }}, {{ source_tar_size }} bytes), skip SCP."
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (_bali_remote_size | int) == (source_tar_size | int)
+
+    - name: "Fail jika disk space di {{ inventory_hostname }}:{{ image_dest_dir }} tidak cukup"
+      ansible.builtin.fail:
+        msg: >-
+          ❌ Disk space di {{ inventory_hostname }}:{{ image_dest_dir }}
+          ({{ ((_bali_remote_avail | int) / 1024 / 1024) | round(1) }} MB) tidak cukup;
+          butuh minimal {{ (((source_tar_size | int) + 104857600) / 1024 / 1024) | round(1) }} MB.
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (_bali_remote_size | int) != (source_tar_size | int)
+        - (_bali_remote_avail | int) < ((source_tar_size | int) + 104857600)
+
+    - name: "📤 SCP tar.gz ke .tmp: {{ source_server_name }} → {{ inventory_hostname }} ({{ ansible_host }})"
       ansible.builtin.shell: |
-        sshpass -p "{{ ansible_ssh_pass }}" scp \
-          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-          {{ image_source_dir }}/{{ image_tar_filename }} \
-          {{ ansible_user }}@{{ ansible_host }}:{{ image_dest_dir }}/{{ image_tar_filename }}
-      delegate_to: server01
-      when: "'NOT_EXISTS' in bali_file_check.stdout"
+        set -euo pipefail
+        sshpass -e scp {{ ssh_common_opts }} \
+          {{ (image_source_dir ~ '/' ~ image_tar_filename) | quote }} \
+          {{ (ansible_user ~ '@' ~ ansible_host ~ ':' ~ image_dest_dir ~ '/' ~ image_tar_filename ~ '.tmp') | quote }}
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ ansible_ssh_pass }}"
+      delegate_to: "{{ source_server_name }}"
+      no_log: true
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (_bali_remote_size | int) != (source_tar_size | int)
       async: 3600
       poll: 15
       register: bali_scp_result
 
+    - name: "Finalize atomik & verifikasi ukuran file di {{ inventory_hostname }} (via {{ source_server_name }})"
+      ansible.builtin.shell: |
+        set -euo pipefail
+        REMOTE_CMD="mv -f {{ (image_dest_dir ~ '/' ~ image_tar_filename ~ '.tmp') | quote }} {{ (image_dest_dir ~ '/' ~ image_tar_filename) | quote }} && stat -c %s {{ (image_dest_dir ~ '/' ~ image_tar_filename) | quote }}"
+        FINAL_SIZE=$(sshpass -e ssh {{ ssh_common_opts }} {{ (ansible_user ~ '@' ~ ansible_host) | quote }} "$REMOTE_CMD")
+        echo "SIZE=$FINAL_SIZE"
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ ansible_ssh_pass }}"
+      delegate_to: "{{ source_server_name }}"
+      no_log: true
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (_bali_remote_size | int) != (source_tar_size | int)
+      register: bali_verify_result
+
+    - name: "Fail jika ukuran file di {{ inventory_hostname }} tidak cocok setelah SCP"
+      ansible.builtin.fail:
+        msg: >-
+          ❌ Verifikasi ukuran gagal di {{ inventory_hostname }} ({{ ansible_host }}):
+          actual={{ ((bali_verify_result.stdout | regex_findall('(?m)^SIZE=(\\d+)$')) or ['0']) | first }},
+          expected={{ source_tar_size }}.
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (_bali_remote_size | int) != (source_tar_size | int)
+        - (((bali_verify_result.stdout | regex_findall('(?m)^SIZE=(\\d+)$')) or ['0']) | first | int) != (source_tar_size | int)
+
     - name: "✅ SCP selesai — {{ inventory_hostname }}"
       ansible.builtin.debug:
-        msg: "✅ Berhasil: server01 → {{ inventory_hostname }} ({{ ansible_host }}) | {{ image_dest_dir }}/{{ image_tar_filename }}"
-      when: "'NOT_EXISTS' in bali_file_check.stdout and bali_scp_result is changed"
+        msg: "✅ Berhasil: {{ source_server_name }} → {{ inventory_hostname }} ({{ ansible_host }}) | {{ image_dest_dir }}/{{ image_tar_filename }} ({{ source_tar_size }} bytes)"
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (_bali_remote_size | int) != (source_tar_size | int)

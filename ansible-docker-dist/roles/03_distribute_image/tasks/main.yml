@@ -1,54 +1,149 @@
+# Tujuan      : Mendistribusikan file tar.gz dari source server ke server Cikeas secara atomik & terverifikasi
+# Caller      : playbooks/docker_distribute.yml (Phase 3a)
+# Dependensi  : sshpass di source server, akses SSH ke target Cikeas, group source_server
+# Main Tasks  : Preflight source tar & sshpass, buat folder tujuan, cek ukuran & disk, SCP push ke .tmp, mv atomik, verifikasi byte size
+# Side Effects: Menulis file arsip .tar.gz ke {{ image_dest_dir }} di target Cikeas
+
 ---
-# ─── Pastikan direktori /data ada di target server ───────────────────────────
-- name: Buat direktori /data di target server jika belum ada
+# ─── Preflight di source server (tanpa hardcoded IP) ─────────────────────────
+- name: Resolve nama source server dari inventory
+  ansible.builtin.set_fact:
+    source_server_name: "{{ groups['source_server'][0] }}"
+
+- name: Preflight — Cek file tar.gz tersedia & tidak kosong di source server
+  ansible.builtin.stat:
+    path: "{{ image_save_dir }}/{{ image_tar_filename }}"
+  delegate_to: "{{ source_server_name }}"
+  become: false
+  run_once: true
+  register: source_tar_stat
+
+- name: Fail jika file tar.gz sumber tidak ditemukan atau kosong
+  ansible.builtin.fail:
+    msg: "❌ File sumber {{ image_save_dir }}/{{ image_tar_filename }} tidak ditemukan atau kosong di {{ source_server_name }}."
+  run_once: true
+  when: not source_tar_stat.stat.exists or (source_tar_stat.stat.size | int) == 0
+
+- name: Simpan ukuran file sumber sebagai fact
+  ansible.builtin.set_fact:
+    source_tar_size: "{{ source_tar_stat.stat.size | int }}"
+  run_once: true
+
+- name: Preflight — Cek sshpass terinstall di source server
+  ansible.builtin.command:
+    argv:
+      - command
+      - -v
+      - sshpass
+  delegate_to: "{{ source_server_name }}"
+  become: false
+  run_once: true
+  register: source_sshpass_check
+  changed_when: false
+  failed_when: false
+
+- name: Fail jika sshpass tidak tersedia di source server
+  ansible.builtin.fail:
+    msg: "❌ sshpass belum terinstall di {{ source_server_name }}. Install dulu: sudo apt install -y sshpass"
+  run_once: true
+  when: source_sshpass_check.rc != 0
+
+# ─── Pastikan direktori tujuan ada di target server ──────────────────────────
+- name: Buat direktori tujuan di target server jika belum ada
   ansible.builtin.file:
     path: "{{ image_dest_dir }}"
     state: directory
-    owner: root
-    group: root
+    owner: "{{ omit if image_dest_dir in ['/', '/data', '/tmp', '/var', '/opt', '/home', '/root', '/usr', '/etc'] else ansible_user }}"
+    group: "{{ omit if image_dest_dir in ['/', '/data', '/tmp', '/var', '/opt', '/home', '/root', '/usr', '/etc'] else ansible_user }}"
     mode: '0755'
 
-# ─── Cek apakah file sudah ada di target ─────────────────────────────────────
+# ─── Cek apakah file sudah ada di target dengan ukuran identik ───────────────
 - name: Cek apakah tar.gz sudah ada di target server
   ansible.builtin.stat:
     path: "{{ image_dest_dir }}/{{ image_tar_filename }}"
   register: dest_file_stat
 
-- name: File sudah ada di target, skip SCP
-  ansible.builtin.debug:
-    msg: "⏭️  {{ inventory_hostname }} ({{ ansible_host }}) | File sudah ada di {{ image_dest_dir }}, skip SCP."
-  when: dest_file_stat.stat.exists
+- name: Tentukan apakah perlu transfer SCP
+  ansible.builtin.set_fact:
+    _need_transfer: "{{ (not dest_file_stat.stat.exists) or ((dest_file_stat.stat.size | int) != (source_tar_size | int)) }}"
 
-# ─── SCP tar.gz dari source ke target server ─────────────────────────────────
-- name: SCP tar.gz dari source server (10.200.168.41) ke {{ inventory_hostname }}
+- name: File sudah ada di target dengan ukuran identik, skip SCP
+  ansible.builtin.debug:
+    msg: "⏭️  {{ inventory_hostname }} ({{ ansible_host }}) | File sudah ada di {{ image_dest_dir }} ({{ source_tar_size }} bytes), skip SCP."
+  when: not (_need_transfer | bool)
+
+# ─── Cek free disk space sebelum transfer ────────────────────────────────────
+- name: Cek free disk space di {{ image_dest_dir }} pada {{ inventory_hostname }}
+  ansible.builtin.command:
+    argv:
+      - df
+      - -B1
+      - --output=avail
+      - "{{ image_dest_dir }}"
+  register: dest_df
+  changed_when: false
+  when: _need_transfer | bool
+
+- name: Fail jika disk space di {{ inventory_hostname }} tidak mencukupi
+  ansible.builtin.fail:
+    msg: >-
+      ❌ Disk space di {{ inventory_hostname }}:{{ image_dest_dir }}
+      ({{ ((dest_df.stdout_lines[-1] | trim | int) / 1024 / 1024) | round(1) }} MB) tidak cukup;
+      butuh minimal {{ (((source_tar_size | int) + 104857600) / 1024 / 1024) | round(1) }} MB.
+  when:
+    - _need_transfer | bool
+    - (dest_df.stdout_lines[-1] | trim | int) < ((source_tar_size | int) + 104857600)
+
+# ─── SCP push tar.gz dari source server ke .tmp di target ───────────────────
+- name: "SCP push tar.gz dari {{ source_server_name }} ke {{ inventory_hostname }} ({{ ansible_host }})"
   ansible.builtin.shell: |
-    sshpass -p "{{ ansible_ssh_pass }}" scp -o StrictHostKeyChecking=no \
-      {{ ansible_user }}@10.200.168.41:{{ image_save_dir }}/{{ image_tar_filename }} \
-      {{ image_dest_dir }}/{{ image_tar_filename }}
-  when: not dest_file_stat.stat.exists
+    set -euo pipefail
+    sshpass -e scp {{ ssh_common_opts }} \
+      {{ (image_save_dir ~ '/' ~ image_tar_filename) | quote }} \
+      {{ (ansible_user ~ '@' ~ ansible_host ~ ':' ~ image_dest_dir ~ '/' ~ image_tar_filename ~ '.tmp') | quote }}
+  args:
+    executable: /bin/bash
+  environment:
+    SSHPASS: "{{ ansible_ssh_pass }}"
+  delegate_to: "{{ source_server_name }}"
+  become: false
+  no_log: true
+  when: _need_transfer | bool
   register: scp_result
   async: 3600
   poll: 15
 
+# ─── Atomic finalize di target server ────────────────────────────────────────
+- name: Finalize file tar.gz secara atomik di {{ inventory_hostname }}
+  ansible.builtin.command:
+    argv:
+      - mv
+      - -f
+      - "{{ image_dest_dir }}/{{ image_tar_filename }}.tmp"
+      - "{{ image_dest_dir }}/{{ image_tar_filename }}"
+  when: _need_transfer | bool
+
 - name: Laporan SCP berhasil
   ansible.builtin.debug:
     msg: "📤 {{ inventory_hostname }} ({{ ansible_host }}) | SCP selesai → {{ image_dest_dir }}/{{ image_tar_filename }}"
-  when: not dest_file_stat.stat.exists and scp_result.changed
+  when: _need_transfer | bool
 
-# ─── Verifikasi file ada di target ───────────────────────────────────────────
+# ─── Verifikasi file & byte size di target ───────────────────────────────────
 - name: Verifikasi file tar.gz di target server
   ansible.builtin.stat:
     path: "{{ image_dest_dir }}/{{ image_tar_filename }}"
   register: verify_dest
+
+- name: Gagal jika file tidak ada atau ukuran tidak cocok di target
+  ansible.builtin.fail:
+    msg: >-
+      ❌ Verifikasi gagal di {{ inventory_hostname }}:{{ image_dest_dir }}/{{ image_tar_filename }}
+      (ada={{ verify_dest.stat.exists }}, size={{ verify_dest.stat.size | default(0) }}, expected={{ source_tar_size }}).
+  when:
+    - not verify_dest.stat.exists or ((verify_dest.stat.size | int) != (source_tar_size | int))
 
 - name: Tampilkan ukuran file di target
   ansible.builtin.debug:
     msg: >
       ✅ {{ inventory_hostname }} | File OK: {{ image_dest_dir }}/{{ image_tar_filename }}
       | Ukuran: {{ (verify_dest.stat.size / 1024 / 1024 / 1024) | round(2) }} GB
-  when: verify_dest.stat.exists
-
-- name: Gagal jika file tidak ada di target
-  ansible.builtin.fail:
-    msg: "❌ File tidak ditemukan di {{ inventory_hostname }}:{{ image_dest_dir }}/{{ image_tar_filename }}"
-  when: not verify_dest.stat.exists

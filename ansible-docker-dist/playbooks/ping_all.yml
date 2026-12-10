@@ -1,15 +1,17 @@
-# Tujuan      : Test koneksi ke semua server (Cikeas + Bali)
-# Caller      : Manual: ansible-playbook playbooks/ping_all.yml
-# Dependensi  : inventory/hosts.ini, group_vars/
-# Main Tasks  : ping cikeas langsung, ping bali via server01
+# Tujuan      : Test koneksi SSH ke semua server (Cikeas langsung, Bali via delegate_to server01)
+# Caller      : User (CLI): ansible-playbook playbooks/ping_all.yml
+# Dependensi  : inventory/hosts.ini, inventory/group_vars/all.yml, sshpass di server01
+# Main Tasks  : Ping Cikeas via ansible.builtin.ping dan ping Bali unik per IP via sshpass di server01
 # Side Effects: None (read-only)
-# Note        : Bali tidak bisa di-ping langsung dari laptop.
-#               Ping Bali dijalankan dari server01 via delegate_to.
 
 ---
 - name: "🔵 Ping Server Cikeas (langsung dari control node)"
   hosts: cikeas_servers
   gather_facts: false
+  tags:
+    - ping_cikeas
+    - cikeas
+
   tasks:
     - name: Ping cikeas
       ansible.builtin.ping:
@@ -19,24 +21,72 @@
         msg: "✅ {{ inventory_hostname }} ({{ ansible_host }}) — CONNECTED"
 
 
-- name: "🟢 Ping Server Bali (via server01 Cikeas sebagai perantara)"
+- name: "🟢 Ping Server Bali (via source server sebagai perantara)"
   hosts: bali_servers
   gather_facts: false
-  serial: 5
+  serial: "{{ bali_ping_serial | default(5) }}"
+  tags:
+    - ping_bali
+    - bali
 
   tasks:
-    - name: "Test koneksi ke {{ inventory_hostname }} ({{ ansible_host }}) dari server01"
+    - name: Resolve nama source server dari inventory
+      ansible.builtin.set_fact:
+        source_server_name: "{{ groups['source_server'][0] }}"
+
+    - name: Preflight — Cek sshpass terinstall di {{ source_server_name }}
+      ansible.builtin.command:
+        argv:
+          - command
+          - -v
+          - sshpass
+      delegate_to: "{{ source_server_name }}"
+      run_once: true
+      register: source_sshpass_check
+      changed_when: false
+      failed_when: false
+
+    - name: Fail jika sshpass tidak tersedia di {{ source_server_name }}
+      ansible.builtin.fail:
+        msg: "❌ sshpass belum terinstall di {{ source_server_name }}. Install dulu: sudo apt install -y sshpass"
+      run_once: true
+      when: source_sshpass_check.rc != 0
+
+    - name: "Identifikasi host primer untuk IP {{ ansible_host }} (cegah ping ganda pada shared IP)"
+      ansible.builtin.set_fact:
+        _primary_host_for_ip: >-
+          {%- set ns = namespace(first='') -%}
+          {%- for h in (ansible_play_hosts_all | sort) -%}
+            {%- if not ns.first and (hostvars[h].ansible_host | default(h)) == (ansible_host | default(inventory_hostname)) -%}
+              {%- set ns.first = h -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.first }}
+
+    - name: "ℹ️  Host {{ inventory_hostname }} berbagi IP {{ ansible_host }} dengan {{ _primary_host_for_ip }}"
+      ansible.builtin.debug:
+        msg: "⏭️  {{ inventory_hostname }} ({{ ansible_host }}) — shared IP dengan {{ _primary_host_for_ip }}, skip ping duplikat."
+      when: _primary_host_for_ip != inventory_hostname
+
+    - name: "Test koneksi ke {{ inventory_hostname }} ({{ ansible_host }}) dari {{ source_server_name }}"
       ansible.builtin.shell: |
-        sshpass -p "{{ ansible_ssh_pass }}" ssh \
-          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-          -o ConnectTimeout=10 \
-          {{ ansible_user }}@{{ ansible_host }} \
+        set -euo pipefail
+        sshpass -e ssh {{ ssh_common_opts }} \
+          {{ (ansible_user ~ '@' ~ ansible_host) | quote }} \
           "echo pong"
-      delegate_to: server01
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ ansible_ssh_pass }}"
+      delegate_to: "{{ source_server_name }}"
+      no_log: true
+      when: _primary_host_for_ip == inventory_hostname
       register: bali_ping
       changed_when: false
 
     - name: Hasil ping Bali
       ansible.builtin.debug:
-        msg: "✅ {{ inventory_hostname }} ({{ ansible_host }}) — CONNECTED (via server01)"
-      when: "'pong' in bali_ping.stdout"
+        msg: "✅ {{ inventory_hostname }} ({{ ansible_host }}) — CONNECTED (via {{ source_server_name }})"
+      when:
+        - _primary_host_for_ip == inventory_hostname
+        - (bali_ping.stdout | trim) == 'pong'

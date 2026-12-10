@@ -1,18 +1,52 @@
+# Tujuan      : Memastikan Docker tersedia, login ke registry (jika credential diset), lalu pull & verifikasi image di source server
+# Caller      : playbooks/docker_distribute.yml (Phase 1), playbooks/docker_pull.yml
+# Dependensi  : Docker Engine di source server, inventory/group_vars/all.yml
+# Main Tasks  : Cek Docker, optional docker login via stdin, docker pull async, verifikasi image inspect
+# Side Effects: Mengubah credential Docker login lokal (~/.docker/config.json) jika login dijalankan dan menarik Docker image ke host
+
 ---
 # ─── Cek Docker ──────────────────────────────────────────────────────────────
 - name: Cek Docker terinstall di source server
-  ansible.builtin.command: docker --version
+  ansible.builtin.command:
+    argv:
+      - docker
+      - --version
   register: docker_version
   changed_when: false
-  failed_when: docker_version.rc != 0
 
 - name: Tampilkan versi Docker
   ansible.builtin.debug:
     msg: "🐳 {{ inventory_hostname }} | {{ docker_version.stdout }}"
 
+# ─── Optional Docker login (jika registry_password diset) ────────────────────
+- name: "🔑 Docker login ke {{ registry_url }}"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - login
+      - "{{ registry_url }}"
+      - -u
+      - "{{ registry_user }}"
+      - --password-stdin
+  args:
+    stdin: "{{ registry_password }}"
+  when: (registry_password | default('') | length) > 0
+  changed_when: false
+  no_log: true
+
+- name: "✅ Login berhasil ke {{ registry_url }}"
+  ansible.builtin.debug:
+    msg: "Login ke {{ registry_url }} berhasil sebagai {{ registry_user }}"
+  when: (registry_password | default('') | length) > 0
+
 # ─── Cek image sudah ada atau belum ─────────────────────────────────────────
 - name: Cek apakah image sudah ada di source server
-  ansible.builtin.command: docker image inspect {{ docker_image }}
+  ansible.builtin.command:
+    argv:
+      - docker
+      - image
+      - inspect
+      - "{{ docker_image }}"
   register: image_exists
   changed_when: false
   failed_when: false
@@ -20,20 +54,46 @@
 - name: Image sudah ada, skip pull
   ansible.builtin.debug:
     msg: "⏭️  Image {{ docker_image }} sudah ada di {{ inventory_hostname }}, skip pull."
-  when: image_exists.rc == 0
+  when:
+    - image_exists.rc == 0
+    - not (force_pull | default(false) | bool)
 
 # ─── Pull image ──────────────────────────────────────────────────────────────
 - name: Pull Docker image {{ docker_image }}
-  ansible.builtin.command: docker pull {{ docker_image }}
+  ansible.builtin.command:
+    argv:
+      - docker
+      - pull
+      - "{{ docker_image }}"
   register: pull_result
-  when: image_exists.rc != 0
-
-- name: Tampilkan output pull
-  ansible.builtin.debug:
-    msg: "{{ pull_result.stdout_lines }}"
-  when: image_exists.rc != 0 and pull_result.rc == 0
+  when: image_exists.rc != 0 or (force_pull | default(false) | bool)
+  async: 3600
+  poll: 15
 
 - name: Konfirmasi image berhasil di-pull
   ansible.builtin.debug:
     msg: "✅ Berhasil pull {{ docker_image }} di {{ inventory_hostname }}"
-  when: image_exists.rc != 0 and pull_result.rc == 0
+  when:
+    - image_exists.rc != 0 or (force_pull | default(false) | bool)
+    - pull_result.rc == 0
+
+# ─── Verifikasi akhir image ada di lokal ─────────────────────────────────────
+- name: Verifikasi image tersimpan di source server
+  ansible.builtin.command:
+    argv:
+      - docker
+      - images
+      - --format
+      - "{% raw %}{{.Repository}}:{{.Tag}}\t{{.ID}}\t{{.Size}}{% endraw %}"
+      - "{{ docker_image }}"
+  register: image_verify
+  changed_when: false
+
+- name: Fail jika image tidak ditemukan setelah pull
+  ansible.builtin.fail:
+    msg: "❌ Image {{ docker_image }} tidak ditemukan di {{ inventory_hostname }} setelah pull."
+  when: (image_verify.stdout | trim | length) == 0
+
+- name: Tampilkan detail image di source server
+  ansible.builtin.debug:
+    msg: "🖼️  {{ inventory_hostname }} | {{ image_verify.stdout }}"

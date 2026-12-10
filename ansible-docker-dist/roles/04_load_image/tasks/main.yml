@@ -1,14 +1,27 @@
+# Tujuan      : Memuat Docker image dari arsip .tar.gz di target server dan memverifikasi hasilnya
+# Caller      : playbooks/docker_distribute.yml (Phase 4a)
+# Dependensi  : Docker Engine di target server, arsip .tar.gz dari role 03_distribute_image
+# Main Tasks  : Cek Docker, cek image lokal, validasi file tar.gz, docker load async, verifikasi image, opsional cleanup tar
+# Side Effects: Memuat Docker image ke daemon Docker lokal dan (jika cleanup_tar=true) menghapus arsip .tar.gz/.tmp
+
 ---
 # ─── Cek Docker di target server ─────────────────────────────────────────────
 - name: Cek Docker terinstall di target server
-  ansible.builtin.command: docker --version
+  ansible.builtin.command:
+    argv:
+      - docker
+      - --version
   register: docker_check
   changed_when: false
-  failed_when: docker_check.rc != 0
 
 # ─── Cek image sudah di-load atau belum ──────────────────────────────────────
 - name: Cek apakah image sudah ada di Docker lokal
-  ansible.builtin.command: docker image inspect {{ docker_image }}
+  ansible.builtin.command:
+    argv:
+      - docker
+      - image
+      - inspect
+      - "{{ docker_image }}"
   register: image_loaded
   changed_when: false
   failed_when: false
@@ -18,11 +31,28 @@
     msg: "⏭️  {{ inventory_hostname }} ({{ ansible_host }}) | Image {{ docker_image }} sudah ada, skip load."
   when: image_loaded.rc == 0
 
+# ─── Pastikan tar.gz tersedia & tidak kosong sebelum load ────────────────────
+- name: Cek keberadaan file tar.gz sebelum docker load
+  ansible.builtin.stat:
+    path: "{{ image_dest_dir }}/{{ image_tar_filename }}"
+  register: load_tar_stat
+  when: image_loaded.rc != 0
+
+- name: Fail jika file tar.gz tidak ditemukan atau kosong sebelum load
+  ansible.builtin.fail:
+    msg: "❌ File {{ image_dest_dir }}/{{ image_tar_filename }} tidak ditemukan atau kosong di {{ inventory_hostname }}."
+  when:
+    - image_loaded.rc != 0
+    - not load_tar_stat.stat.exists or (load_tar_stat.stat.size | int) == 0
+
 # ─── Load image dari tar.gz ──────────────────────────────────────────────────
 - name: Load Docker image dari tar.gz
-  ansible.builtin.shell: |
-    echo "⏳ Loading image dari {{ image_dest_dir }}/{{ image_tar_filename }} ..."
-    docker load -i {{ image_dest_dir }}/{{ image_tar_filename }}
+  ansible.builtin.command:
+    argv:
+      - docker
+      - load
+      - -i
+      - "{{ image_dest_dir }}/{{ image_tar_filename }}"
   register: load_result
   when: image_loaded.rc != 0
   async: 1800      # timeout 30 menit
@@ -31,18 +61,30 @@
 - name: Tampilkan output load
   ansible.builtin.debug:
     msg: "{{ load_result.stdout_lines }}"
-  when: image_loaded.rc != 0 and load_result is defined
+  when:
+    - image_loaded.rc != 0
+    - load_result is defined
+    - load_result.stdout_lines is defined
 
 # ─── Verifikasi image berhasil di-load ───────────────────────────────────────
 - name: Verifikasi image ada setelah load
-  ansible.builtin.command: docker image inspect {{ docker_image }}
+  ansible.builtin.command:
+    argv:
+      - docker
+      - image
+      - inspect
+      - "{{ docker_image }}"
   register: verify_load
   changed_when: false
 
 - name: Tampilkan info image yang berhasil di-load
-  ansible.builtin.command: >
-    docker images {{ docker_image }}
-    --format "{% raw %}{{.Repository}}:{{.Tag}} | Size: {{.Size}} | Created: {{.CreatedSince}}{% endraw %}"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - images
+      - "{{ docker_image }}"
+      - --format
+      - "{% raw %}{{.Repository}}:{{.Tag}} | Size: {{.Size}} | Created: {{.CreatedSince}}{% endraw %}"
   register: image_info
   changed_when: false
 
@@ -50,11 +92,14 @@
   ansible.builtin.debug:
     msg: "✅ {{ inventory_hostname }} ({{ ansible_host }}) | {{ image_info.stdout }}"
 
-# ─── Opsional: hapus tar.gz setelah load sukses ───────────────────────────────
-- name: Hapus file tar.gz setelah load sukses (hemat disk)
+# ─── Opsional: hapus tar.gz dan sisa .tmp setelah load sukses ────────────────
+- name: Hapus file tar.gz dan sisa .tmp setelah load sukses (hemat disk)
   ansible.builtin.file:
-    path: "{{ image_dest_dir }}/{{ image_tar_filename }}"
+    path: "{{ item }}"
     state: absent
+  loop:
+    - "{{ image_dest_dir }}/{{ image_tar_filename }}"
+    - "{{ image_dest_dir }}/{{ image_tar_filename }}.tmp"
   when:
     - verify_load.rc == 0
     - cleanup_tar | default(false) | bool
