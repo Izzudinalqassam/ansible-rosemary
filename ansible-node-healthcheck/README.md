@@ -143,7 +143,9 @@ node 26  │ Analytic 1   │ 10.200.168.41   │ v4-node-26   │ 000   │ 500
 ══════════════════════════════════════════════════════════════════════════════════════════
 ```
 
-Jika ada node yang `DOWN`, Ansible otomatis lanjut ke **PHASE 2** (restart hanya folder compose yang mati) lalu **PHASE 3** (ringkasan `BEFORE → ACTION → AFTER → RESULT`) dan menyimpan salinan laporan ke `reports/healthcheck-<timestamp>.txt`.
+Jika ada node yang `DOWN`, Ansible otomatis lanjut ke **PHASE 2** (restart hanya folder compose yang mati) lalu **PHASE 3** (ringkasan `BEFORE → ACTION → AFTER → RESULT`). Setiap eksekusi otomatis membuat folder partisi harian `reports/YYYY-MM-DD/` (seperti partisi harian) dan menyimpan laporan ke:
+- `reports/YYYY-MM-DD/healthcheck-YYYYMMDD-HHMMSS.txt` (untuk `check_and_restart.yml`)
+- `reports/YYYY-MM-DD/check-YYYYMMDD-HHMMSS.txt` (untuk `check_nodes.yml`)
 
 ---
 

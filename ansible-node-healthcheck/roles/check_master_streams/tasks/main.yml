@@ -131,7 +131,6 @@
 - name: Proses hasil healthcheck menjadi fakta & ringkasan per host
   ansible.builtin.set_fact:
     run_timestamp: "{{ lookup('pipe', 'date +\"%Y-%m-%d %H:%M:%S\"') }}"
-    run_file_ts: "{{ lookup('pipe', 'date +\"%Y%m%d-%H%M%S\"') }}"
     precheck_results: "{{ master_check_raw.stdout | from_json }}"
     ok_nodes: "{{ (master_check_raw.stdout | from_json) | selectattr('ok', 'equalto', true) | list }}"
     down_nodes: "{{ (master_check_raw.stdout | from_json) | selectattr('ok', 'equalto', false) | list }}"
@@ -146,6 +145,9 @@
 
 - name: Render tabel status pre-check dari Master
   ansible.builtin.set_fact:
+    run_date_dir: "{{ run_timestamp[:10] }}"
+    run_file_ts: "{{ run_timestamp[:10] | replace('-', '') }}-{{ run_timestamp[11:19] | replace(':', '') }}"
+    report_dir: "{{ playbook_dir }}/../reports/{{ run_timestamp[:10] }}"
     precheck_table: "{{ lookup('template', 'check_table.j2') }}"
 
 - name: Tampilkan laporan healthcheck node dari V4 Master
@@ -164,10 +166,20 @@
     - not (check_only | bool)
     - down_hosts | length > 0
 
+- name: Pastikan folder partisi report tanggal hari ini tersedia
+  ansible.builtin.file:
+    path: "{{ report_dir }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  when:
+    - check_only | bool
+    - save_report | bool
+
 - name: Simpan laporan check-only ke folder reports/
   ansible.builtin.copy:
     content: "{{ precheck_table }}\n"
-    dest: "{{ playbook_dir }}/../reports/check-{{ run_file_ts }}.txt"
+    dest: "{{ report_dir }}/check-{{ run_file_ts }}.txt"
     mode: "0644"
   delegate_to: localhost
   when:

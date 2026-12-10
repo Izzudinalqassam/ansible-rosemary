@@ -7,6 +7,15 @@
 # Side Effects: Opsional tulis file laporan ke reports/healthcheck-<ts>.txt; fail jika fail_if_still_down=true
 # ==============================================================================
 
+# ─── Pastikan folder partisi harian reports/YYYY-MM-DD tersedia ────────────────
+- name: Pastikan folder partisi report tanggal hari ini tersedia
+  ansible.builtin.file:
+    path: "{{ report_dir }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  when: save_report | bool
+
 # ─── Jalur 1: Semua node sudah sehat saat pre-check ───────────────────────────
 - name: Tampilkan status semua node sehat (tidak ada yang di-restart)
   ansible.builtin.debug:
@@ -16,7 +25,7 @@
 - name: Simpan laporan all-healthy ke folder reports/
   ansible.builtin.copy:
     content: "{{ precheck_table }}\n"
-    dest: "{{ playbook_dir }}/../reports/healthcheck-{{ run_file_ts }}.txt"
+    dest: "{{ report_dir }}/healthcheck-{{ run_file_ts }}.txt"
     mode: "0644"
   delegate_to: localhost
   when:
@@ -195,7 +204,7 @@
 - name: Simpan laporan lengkap (pre-check + post-check) ke folder reports/
   ansible.builtin.copy:
     content: "{{ precheck_table }}\n\n{{ summary_table }}\n"
-    dest: "{{ playbook_dir }}/../reports/healthcheck-{{ run_file_ts }}.txt"
+    dest: "{{ report_dir }}/healthcheck-{{ run_file_ts }}.txt"
     mode: "0644"
   delegate_to: localhost
   when:

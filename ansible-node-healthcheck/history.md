@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-10 09:10 — Partisi folder harian otomatis untuk report (reports/YYYY-MM-DD/)
+- **Status:** done
+- **Diubah:** `roles/check_master_streams/tasks/main.yml`, `roles/verify_restarted_nodes/tasks/main.yml`, `README.md`, `SYSTEM_MAP.md` — buat folder tanggal harian (`reports/YYYY-MM-DD/`) secara otomatis saat `save_report=true` sebelum menulis `check-*.txt` dan `healthcheck-*.txt`, dengan satu sumber timestamp `run_timestamp` agar tidak skew di pergantian hari.
+- **Blocker:** none
+- **Last State / Next Step:** `--syntax-check`, `git check-ignore`, serta simulasi lokal `check_nodes.yml` dan `check_and_restart.yml` lulus dan membuat file di `reports/2026-12-10/`. Siap dipakai langsung di produksi.
+
 ## 2026-12-09 13:45 — Fix compose_base_dir & nama folder node untuk analytic08
 - **Status:** done
 - **Diubah:** `inventory/hosts.ini`, `inventory/hosts.ini.example`, `README.md` — set override per-host `compose_base_dir="/home/bhayangkara"` dan `node_map="8:v4-node-8,18:v4-node-18"` khusus `analytic08` (berdasarkan hasil cek live bahwa folder compose `analytic08` berada di `/home/bhayangkara`, bukan `/data/compose`).
