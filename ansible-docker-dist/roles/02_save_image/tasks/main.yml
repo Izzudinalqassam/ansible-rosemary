@@ -108,3 +108,15 @@
     msg: >
       📦 File tersimpan: {{ image_save_dir }}/{{ image_tar_filename }}
       | Ukuran: {{ (tar_file_final.stat.size / 1024 / 1024 / 1024) | round(2) }} GB
+
+- name: Catat hasil save ke report_results
+  ansible.builtin.set_fact:
+    report_results: >-
+      {{
+        (report_results | default({})) | combine({
+          'save': {
+            'status': 'OK' if (_need_save | bool) else 'SKIP',
+            'reason': (('Saved ' if (_need_save | bool) else 'Sudah ada (skip save) ') ~ ((tar_file_final.stat.size / 1024 / 1024 / 1024) | round(2)) ~ ' GB')
+          }
+        })
+      }}

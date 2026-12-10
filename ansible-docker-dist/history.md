@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-10 13:55 — Tambah sistem report partisi harian (reports/YYYY-MM-DD/) & alasan kegagalan
+- **Status:** done
+- **Diubah:** `.gitignore`, `inventory/group_vars/all.yml`, `reports/.gitkeep`, `tasks/record_failure.yml`, `tasks/write_report.yml`, `templates/*.txt.j2`, `roles/01..04/tasks/main.yml`, `playbooks/*.yml`, `SYSTEM_MAP.md`, `readme.md` — menambahkan output report tabel berpartisi harian `reports/YYYY-MM-DD/<prefix>-YYYYMMDD-HHMMSS.txt` untuk seluruh playbook beserta klasifikasi alasan `FAILED` / `UNREACHABLE` (timeout, auth `sshpass rc=5`, sudo, disk penuh, relay unreachable, dll.).
+- **Blocker:** none
+- **Last State / Next Step:** Seluruh playbook siap dipakai dan otomatis membuat report harian di `reports/YYYY-MM-DD/`. Uji live dengan `ansible-playbook playbooks/ping_all.yml`.
+
 ## 2026-12-10 13:42 — Fix runtime bug command -v sshpass, stdin placement, & stdout_lines match
 - **Status:** done
 - **Diubah:** `roles/03_distribute_image/tasks/main.yml`, `roles/01_pull_image/tasks/main.yml`, `playbooks/docker_distribute.yml`, `playbooks/bali_distribute.yml`, `playbooks/ping_all.yml` — mengganti `ansible.builtin.command` (`argv: [command, -v, sshpass]`) menjadi `ansible.builtin.shell: command -v sshpass` (karena `command` adalah shell builtin), memindahkan `stdin:` sejajar `argv:`, dan memakai `stdout_lines` untuk pencocokan `IMAGE_LOADED`/`IMAGE_MISSING`/`pong`.

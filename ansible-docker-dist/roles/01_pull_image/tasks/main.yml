@@ -96,3 +96,15 @@
 - name: Tampilkan detail image di source server
   ansible.builtin.debug:
     msg: "🖼️  {{ inventory_hostname }} | {{ image_verify.stdout }}"
+
+- name: Catat hasil pull ke report_results
+  ansible.builtin.set_fact:
+    report_results: >-
+      {{
+        (report_results | default({})) | combine({
+          'pull': {
+            'status': 'SKIP' if (image_exists.rc == 0 and not (force_pull | default(false) | bool)) else 'OK',
+            'reason': ('Image sudah ada (skip pull): ' ~ (image_verify.stdout | trim)) if (image_exists.rc == 0 and not (force_pull | default(false) | bool)) else ('Pulled: ' ~ (image_verify.stdout | trim))
+          }
+        })
+      }}

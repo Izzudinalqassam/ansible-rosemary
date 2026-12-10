@@ -103,3 +103,15 @@
   when:
     - verify_load.rc == 0
     - cleanup_tar | default(false) | bool
+
+- name: Catat hasil load ke report_results
+  ansible.builtin.set_fact:
+    report_results: >-
+      {{
+        (report_results | default({})) | combine({
+          'load': {
+            'status': 'SKIP' if (image_loaded.rc == 0) else 'OK',
+            'reason': 'Image sudah ada (skip load)' if (image_loaded.rc == 0) else ('Loaded: ' ~ (image_info.stdout | trim))
+          }
+        })
+      }}

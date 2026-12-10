@@ -1,0 +1,98 @@
+{# Tujuan      : Template tabel report end-to-end distribusi & load Docker image (Source + Cikeas + Bali) #}
+{# Caller      : tasks/write_report.yml dari playbooks/docker_distribute.yml #}
+{# Dependensi  : hostvars[*].report_results (pull, save, dist, load), report_ts, report_relay_host #}
+{% set src_hosts = groups['source_server'] | default([]) %}
+{% set cikeas_hosts = (groups['cikeas_servers'] | default([])) | reject('in', src_hosts) | list %}
+{% set bali_hosts = groups['bali_servers'] | default([]) %}
+{% set target_hosts = cikeas_hosts + bali_hosts %}
+{% set ns = namespace(rows=[], ok=0, skip=0, shared=0, unreach=0, failed=0, failures=[], src_summary='') %}
+{% for s in src_hosts %}
+{%   set shv = hostvars[s] | default({}) %}
+{%   set srr = shv.report_results | default({}) %}
+{%   if srr.pull is defined or srr.save is defined %}
+{%     set p_st = (srr.pull.status | default('-')) if srr.pull is defined else '-' %}
+{%     set s_st = (srr.save.status | default('-')) if srr.save is defined else '-' %}
+{%     set ns.src_summary = s ~ ' (' ~ (shv.ansible_host | default('-')) ~ ') | Pull: [ ' ~ p_st ~ ' ] | Save: [ ' ~ s_st ~ ' ]' %}
+{%     if srr.pull is defined and srr.pull.status in ['UNREACHABLE', 'FAILED'] %}
+{%       set _ = ns.failures.append({'host': s, 'site': 'Source', 'ip': shv.ansible_host | default('-'), 'status': srr.pull.status, 'reason': 'Phase 1 (Pull): ' ~ (srr.pull.reason | default('-'))}) %}
+{%     endif %}
+{%     if srr.save is defined and srr.save.status in ['UNREACHABLE', 'FAILED'] %}
+{%       set _ = ns.failures.append({'host': s, 'site': 'Source', 'ip': shv.ansible_host | default('-'), 'status': srr.save.status, 'reason': 'Phase 2 (Save): ' ~ (srr.save.reason | default('-'))}) %}
+{%     endif %}
+{%   endif %}
+{% endfor %}
+{% for h in target_hosts %}
+{%   set hv = hostvars[h] | default({}) %}
+{%   set rr = hv.report_results | default({}) %}
+{%   if h in ansible_play_hosts_all and (rr.dist is defined or rr.load is defined) %}
+{%     set site = 'Cikeas' if h in cikeas_hosts else 'Bali' %}
+{%     set d_st = (rr.dist.status | default('-')) if rr.dist is defined else '-' %}
+{%     set l_st = (rr.load.status | default('-')) if rr.load is defined else '-' %}
+{%     if d_st == 'UNREACHABLE' or l_st == 'UNREACHABLE' %}
+{%       set overall = 'UNREACHABLE' %}
+{%       set ns.unreach = ns.unreach + 1 %}
+{%     elif d_st == 'FAILED' or l_st == 'FAILED' %}
+{%       set overall = 'FAILED' %}
+{%       set ns.failed = ns.failed + 1 %}
+{%     elif d_st == 'SHARED' or l_st == 'SHARED' %}
+{%       set overall = 'SHARED' %}
+{%       set ns.shared = ns.shared + 1 %}
+{%     elif (d_st in ['SKIP', '-']) and (l_st in ['SKIP', '-']) %}
+{%       set overall = 'SKIP' %}
+{%       set ns.skip = ns.skip + 1 %}
+{%     else %}
+{%       set overall = 'OK' %}
+{%       set ns.ok = ns.ok + 1 %}
+{%     endif %}
+{%     set fail_parts = [] %}
+{%     if rr.dist is defined and rr.dist.status in ['UNREACHABLE', 'FAILED'] %}
+{%       set _ = fail_parts.append('Distribute: ' ~ (rr.dist.reason | default('-'))) %}
+{%     endif %}
+{%     if rr.load is defined and rr.load.status in ['UNREACHABLE', 'FAILED'] %}
+{%       set _ = fail_parts.append('Load: ' ~ (rr.load.reason | default('-'))) %}
+{%     endif %}
+{%     if fail_parts | length > 0 %}
+{%       set reason = fail_parts | join('; ') %}
+{%       set _ = ns.failures.append({'host': h, 'site': site, 'ip': hv.ansible_host | default('-'), 'status': overall, 'reason': reason}) %}
+{%     elif rr.load is defined and rr.load.reason is defined and rr.load.reason != '-' %}
+{%       set reason = rr.load.reason %}
+{%     elif rr.dist is defined and rr.dist.reason is defined and rr.dist.reason != '-' %}
+{%       set reason = rr.dist.reason %}
+{%     else %}
+{%       set reason = '-' %}
+{%     endif %}
+{%     set short_reason = (reason[:35] ~ '...') if (reason | length > 38) else reason %}
+{%     set _ = ns.rows.append({
+         'host': h,
+         'site': site,
+         'ip': hv.ansible_host | default('-'),
+         'dist_badge': ('[ ' ~ d_st ~ ' ]') if d_st != '-' else '-',
+         'load_badge': ('[ ' ~ l_st ~ ' ]') if l_st != '-' else '-',
+         'badge': '[ ' ~ overall ~ ' ]',
+         'short_reason': short_reason
+       }) %}
+{%   endif %}
+{% endfor %}
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+ DOCKER DISTRIBUTE REPORT — {{ report_ts }}
+ Image   : {{ docker_image }}
+ Archive : {{ image_tar_filename }}
+{% if ns.src_summary %}
+ Source  : {{ ns.src_summary }}
+{% endif %}
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+{{ "%-10s" | format("HOST") }} │ {{ "%-8s" | format("SITE") }} │ {{ "%-15s" | format("IP") }} │ {{ "%-15s" | format("DISTRIBUTE") }} │ {{ "%-15s" | format("LOAD") }} │ {{ "%-15s" | format("STATUS") }} │ KETERANGAN / ALASAN
+───────────┼──────────┼─────────────────┼─────────────────┼─────────────────┼─────────────────┼─────────────────────────────────────
+{% for r in ns.rows %}
+{{ "%-10s" | format(r.host) }} │ {{ "%-8s" | format(r.site) }} │ {{ "%-15s" | format(r.ip) }} │ {{ "%-15s" | format(r.dist_badge) }} │ {{ "%-15s" | format(r.load_badge) }} │ {{ "%-15s" | format(r.badge) }} │ {{ r.short_reason }}
+{% endfor %}
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ TOTAL: {{ ns.rows | length }} targets │ OK: {{ ns.ok }} │ SKIP: {{ ns.skip }} │ SHARED: {{ ns.shared }} │ UNREACHABLE: {{ ns.unreach }} │ FAILED: {{ ns.failed }}
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+{% if ns.failures | length > 0 %}
+DETAIL KEGAGALAN:
+{% for f in ns.failures %}
+- {{ f.host }} ({{ f.site }}, {{ f.ip }}) [{{ f.status }}]: {{ f.reason }}
+{% endfor %}
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+{% endif %}

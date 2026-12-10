@@ -1,0 +1,104 @@
+# Tujuan      : Mengklasifikasikan error/unreachable dari task Ansible menjadi status & alasan yang jelas untuk report
+# Caller      : Block rescue pada roles/playbooks (ping_all.yml, bali_distribute.yml, docker_distribute.yml, docker_pull.yml)
+# Dependensi  : Variabel failure_phase, opsional failure_result & failure_task_name
+# Main Tasks  : Bersihkan noise OpenSSH dari stderr, klasifikasikan UNREACHABLE/FAILED + alasan ringkas, simpan ke report_results
+# Side Effects: Memperbarui host fact report_results[failure_phase]
+
+---
+- name: Klasifikasi alasan kegagalan untuk report
+  ansible.builtin.set_fact:
+    _rf_result: "{{ failure_result | default(ansible_failed_result | default({})) }}"
+    _rf_task_name: "{{ failure_task_name | default(ansible_failed_task.name | default('')) }}"
+
+- name: Bersihkan stderr & ekstrak pesan error utama
+  ansible.builtin.set_fact:
+    _rf_clean_stderr: >-
+      {%- set lines = _rf_result.stderr_lines | default((_rf_result.stderr | default('')) | split('\n')) -%}
+      {%- set ns = namespace(kept=[]) -%}
+      {%- for ln in lines -%}
+        {%- set s = ln | trim -%}
+        {%- if s and not s.startswith('Warning: Permanently added') -%}
+          {%- set _ = ns.kept.append(s) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ ns.kept | join(' | ') }}
+    _rf_raw_msg: "{{ (_rf_result.msg | default('')) | string | regex_replace('\\s+', ' ') | trim }}"
+    _rf_rc: "{{ _rf_result.rc | default(-1) | int }}"
+    _rf_is_unreachable: "{{ (_rf_result.unreachable | default(false) | bool) or ('UNREACHABLE:' in (_rf_result.msg | default('') | string)) }}"
+
+- name: Tentukan status & alasan kegagalan yang mudah dibaca
+  ansible.builtin.set_fact:
+    _rf_status: "{{ 'UNREACHABLE' if (_rf_is_unreachable | bool) else 'FAILED' }}"
+    _rf_reason: >-
+      {%- set msg = _rf_raw_msg -%}
+      {%- set err = _rf_clean_stderr -%}
+      {%- set combined = (err ~ ' ' ~ msg) | trim -%}
+      {%- set low = combined | lower -%}
+      {%- set rc = _rf_rc | int -%}
+      {%- if _rf_is_unreachable | bool -%}
+        {%- if 'connection timed out' in low or 'timed out' in low -%}
+          SSH Connection timed out
+        {%- elif 'no route to host' in low -%}
+          No route to host (jaringan tidak terjangkau)
+        {%- elif 'connection refused' in low -%}
+          Connection refused (port SSH 22 tidak aktif/diblok)
+        {%- elif 'connection reset' in low -%}
+          Connection reset by peer (cek fail2ban/firewall)
+        {%- elif 'name or service not known' in low or 'temporary failure in name resolution' in low -%}
+          DNS/Host gagal di-resolve (Name or service not known)
+        {%- elif 'permission denied' in low -%}
+          Permission denied (auth SSH ditolak)
+        {%- else -%}
+          {{ (msg | regex_replace('^UNREACHABLE:\\s*', '') | regex_replace('^❌\\s*', '') | trim)[:180] or 'Host tidak dapat dijangkau via SSH' }}
+        {%- endif -%}
+      {%- elif msg.startswith('❌') or 'sshpass belum' in msg or 'Disk space' in msg or 'File sumber' in msg or 'Verifikasi' in msg or 'registry_password' in msg or 'tidak ditemukan' in msg -%}
+        {{ (msg | regex_replace('^❌\\s*', '') | trim)[:180] }}
+      {%- elif rc == 5 -%}
+        Auth SSH gagal (password salah / ditolak, sshpass rc=5)
+      {%- elif rc == 6 -%}
+        Host key SSH ditolak (sshpass rc=6)
+      {%- elif 'connection timed out' in low or 'timed out' in low -%}
+        SSH Connection timed out
+      {%- elif 'no route to host' in low -%}
+        No route to host (jaringan tidak terjangkau)
+      {%- elif 'connection refused' in low -%}
+        Connection refused (port SSH 22 tidak aktif/diblok)
+      {%- elif 'connection reset' in low -%}
+        Connection reset by peer (cek fail2ban/firewall)
+      {%- elif 'name or service not known' in low or 'temporary failure in name resolution' in low -%}
+        DNS/Host gagal di-resolve (Name or service not known)
+      {%- elif 'network is unreachable' in low -%}
+        Network is unreachable
+      {%- elif 'permission denied' in low -%}
+        Permission denied (auth SSH / izin direktori ditolak)
+      {%- elif 'no space left on device' in low -%}
+        No space left on device (disk penuh)
+      {%- elif 'incorrect password' in low or 'try again' in low or 'not in the sudoers' in low or ('sudo:' in low and 'password' in low) -%}
+        Sudo auth gagal (password sudo salah / bukan sudoers)
+      {%- elif 'unexpected eof' in low or 'not in gzip format' in low or 'corrupt' in low -%}
+        File tar.gz korup / tidak lengkap (unexpected EOF)
+      {%- elif 'async task did not complete' in low -%}
+        Timeout: proses melewati batas waktu async
+      {%- elif 'docker: command not found' in low or 'cannot connect to the docker daemon' in low -%}
+        Docker tidak tersedia / daemon Docker mati
+      {%- elif 'manifest unknown' in low or 'pull access denied' in low or 'unauthorized' in low -%}
+        Docker pull gagal (image tidak ditemukan atau registry unauthorized)
+      {%- elif err -%}
+        {{ err[:180] }}
+      {%- elif msg and msg != 'non-zero return code' -%}
+        {{ msg[:180] }}
+      {%- else -%}
+        {{ (_rf_task_name ~ ' gagal (rc=' ~ rc ~ ')')[:180] }}
+      {%- endif -%}
+
+- name: Simpan hasil klasifikasi ke host fact report_results
+  ansible.builtin.set_fact:
+    report_results: >-
+      {{
+        (report_results | default({})) | combine({
+          (failure_phase | default('unknown')): {
+            'status': _rf_status | trim,
+            'reason': _rf_reason | trim
+          }
+        })
+      }}

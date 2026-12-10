@@ -18,6 +18,12 @@
   run_once: true
   register: source_tar_stat
 
+- name: Fail jika relay {{ source_server_name }} unreachable saat cek file sumber
+  ansible.builtin.fail:
+    msg: "UNREACHABLE: Relay {{ source_server_name }} tidak terjangkau: {{ source_tar_stat.msg | default('SSH gagal') }}"
+  run_once: true
+  when: source_tar_stat.unreachable | default(false)
+
 - name: Fail jika file tar.gz sumber tidak ditemukan atau kosong
   ansible.builtin.fail:
     msg: "❌ File sumber {{ image_save_dir }}/{{ image_tar_filename }} tidak ditemukan atau kosong di {{ source_server_name }}."
@@ -37,6 +43,12 @@
   register: source_sshpass_check
   changed_when: false
   failed_when: false
+
+- name: Fail jika relay {{ source_server_name }} unreachable saat cek sshpass
+  ansible.builtin.fail:
+    msg: "UNREACHABLE: Relay {{ source_server_name }} tidak terjangkau: {{ source_sshpass_check.msg | default('SSH gagal') }}"
+  run_once: true
+  when: source_sshpass_check.unreachable | default(false)
 
 - name: Fail jika sshpass tidak tersedia di source server
   ansible.builtin.fail:
@@ -109,6 +121,13 @@
   async: 3600
   poll: 15
 
+- name: Fail jika relay {{ source_server_name }} unreachable saat SCP
+  ansible.builtin.fail:
+    msg: "UNREACHABLE: Relay {{ source_server_name }} tidak terjangkau saat SCP: {{ scp_result.msg | default('SSH gagal') }}"
+  when:
+    - _need_transfer | bool
+    - scp_result.unreachable | default(false)
+
 # ─── Atomic finalize di target server ────────────────────────────────────────
 - name: Finalize file tar.gz secara atomik di {{ inventory_hostname }}
   ansible.builtin.command:
@@ -143,3 +162,15 @@
     msg: >
       ✅ {{ inventory_hostname }} | File OK: {{ image_dest_dir }}/{{ image_tar_filename }}
       | Ukuran: {{ (verify_dest.stat.size / 1024 / 1024 / 1024) | round(2) }} GB
+
+- name: Catat hasil distribute ke report_results
+  ansible.builtin.set_fact:
+    report_results: >-
+      {{
+        (report_results | default({})) | combine({
+          'dist': {
+            'status': 'OK' if (_need_transfer | bool) else 'SKIP',
+            'reason': (('SCP OK ' if (_need_transfer | bool) else 'Sudah ada (skip SCP) ') ~ ((verify_dest.stat.size / 1024 / 1024 / 1024) | round(2)) ~ ' GB')
+          }
+        })
+      }}

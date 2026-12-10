@@ -48,3 +48,9 @@ git checkout -- .
 - Mengganti `ansible.builtin.command` (`argv: [command, -v, sshpass]`) menjadi `ansible.builtin.shell: command -v sshpass` di `roles/03_distribute_image/tasks/main.yml`, `playbooks/docker_distribute.yml` (Phase 3b & 4b), `playbooks/bali_distribute.yml`, dan `playbooks/ping_all.yml` karena `command` adalah shell builtin (bukan binary `/usr/bin/command`).
 - Memindahkan `stdin:` agar sejajar `argv:` di `roles/01_pull_image/tasks/main.yml`.
 - Mengganti cek `stdout | trim == ...` menjadi cek baris eksak di `stdout_lines` (`'IMAGE_LOADED' in ...`, `'IMAGE_MISSING' in ...`, `'pong' in ...`) agar tahan terhadap banner/MOTD remote `.bashrc`.
+
+## Update 13:55 — Daily-partitioned reports (`reports/YYYY-MM-DD/`) & alasan kegagalan
+- Menambahkan `reports/.gitkeep` dan aturan `.gitignore` (`reports/*`, `!reports/.gitkeep`) serta variabel `save_report`, `report_base_dir`, `fail_on_error`, dan `ping_fail_on_error` di `inventory/group_vars/all.yml`.
+- Membuat `tasks/record_failure.yml` untuk membersihkan banner OpenSSH (`Warning: Permanently added`) dan mengklasifikasikan error (`UNREACHABLE` timeout/refused/no route/reset, `sshpass rc=5/6`, disk penuh, sudo auth, tar korup, Docker error, relay unreachable) ke `report_results`.
+- Membuat `tasks/write_report.yml` dan 4 template (`templates/ping_report.txt.j2`, `templates/bali_distribute_report.txt.j2`, `templates/docker_distribute_report.txt.j2`, `templates/docker_pull_report.txt.j2`) yang menulis report ke `reports/YYYY-MM-DD/<prefix>-YYYYMMDD-HHMMSS.txt`.
+- Memasang `ignore_unreachable: true`, `block`/`rescue`, pencatatan `report_results`, dan final report play (`tags: [always, report]`) pada keempat role dan keempat playbook (`ping_all.yml`, `docker_pull.yml`, `bali_distribute.yml`, `docker_distribute.yml`).

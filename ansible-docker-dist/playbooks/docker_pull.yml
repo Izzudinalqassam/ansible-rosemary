@@ -1,26 +1,78 @@
-# Tujuan      : Docker login (via env/group_vars tanpa secret hardcoded) lalu pull & verifikasi image di source server
+# Tujuan      : Docker login (via env/group_vars tanpa secret hardcoded), pull image di source server, dan simpan report harian
 # Caller      : User (CLI): DOCKER_REGISTRY_PASSWORD=... ansible-playbook playbooks/docker_pull.yml
-# Dependensi  : inventory/group_vars/all.yml, roles/01_pull_image, Docker Engine di server01
-# Main Tasks  : Validasi registry_password tersedia lalu jalankan role 01_pull_image
-# Side Effects: Login ke Docker registry dan pull image di source server
+# Dependensi  : inventory/group_vars/all.yml, roles/01_pull_image, tasks/record_failure.yml, tasks/write_report.yml
+# Main Tasks  : Validasi registry_password, ping & pull di source server (block/rescue), lalu tulis report ke reports/YYYY-MM-DD/
+# Side Effects: Login ke Docker registry, pull image di source server, dan menulis file report
 
 ---
 - name: "🐳 Docker Login & Pull Image di source server"
   hosts: source_server
   become: true
   gather_facts: false
+  ignore_unreachable: true
   tags:
     - pull
 
-  pre_tasks:
-    - name: Fail jika registry_password belum diset
-      ansible.builtin.fail:
-        msg: >-
-          ❌ registry_password belum diisi.
-          Set via environment variable: export DOCKER_REGISTRY_PASSWORD='...'
-          atau via extra vars: -e "registry_password=..."
-          atau isi inventory/group_vars/source_server.yml (gitignored).
-      when: (registry_password | default('') | length) == 0
+  tasks:
+    - name: Jalankan pull & tangkap alasan jika gagal
+      block:
+        - name: Fail jika registry_password belum diset
+          ansible.builtin.fail:
+            msg: >-
+              ❌ registry_password belum diisi.
+              Set via environment variable: export DOCKER_REGISTRY_PASSWORD='...'
+              atau via extra vars: -e "registry_password=..."
+              atau isi inventory/group_vars/source_server.yml (gitignored).
+          when: (registry_password | default('') | length) == 0
 
-  roles:
-    - 01_pull_image
+        - name: Cek koneksi SSH ke source server
+          ansible.builtin.ping:
+          register: pull_ping
+
+        - name: Fail jika source server unreachable
+          ansible.builtin.fail:
+            msg: "UNREACHABLE: {{ pull_ping.msg | default('Host tidak dapat dijangkau via SSH') }}"
+          when: pull_ping.unreachable | default(false)
+
+        - name: Jalankan role 01_pull_image
+          ansible.builtin.include_role:
+            name: 01_pull_image
+            apply:
+              tags:
+                - pull
+      rescue:
+        - name: Catat alasan gagal pull ke report_results
+          ansible.builtin.include_tasks: ../tasks/record_failure.yml
+          vars:
+            failure_phase: pull
+
+
+- name: "📄 REPORT — Cetak & Simpan Hasil Docker Pull"
+  hosts: source_server
+  gather_facts: false
+  become: false
+  tags:
+    - always
+    - report
+
+  tasks:
+    - name: Hitung total kegagalan pull
+      ansible.builtin.set_fact:
+        _pull_fail_count: >-
+          {%- set ns = namespace(cnt=0) -%}
+          {%- for h in ansible_play_hosts_all -%}
+            {%- set pr = (hostvars[h].report_results | default({})).pull | default({}) -%}
+            {%- if (pr.status | default('')) in ['FAILED', 'UNREACHABLE'] -%}
+              {%- set ns.cnt = ns.cnt + 1 -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.cnt | int }}
+      run_once: true
+      delegate_to: localhost
+
+    - name: Cetak & simpan report docker pull
+      ansible.builtin.include_tasks: ../tasks/write_report.yml
+      vars:
+        report_prefix: pull
+        report_template: docker_pull_report.txt.j2
+        report_fail_count: "{{ _pull_fail_count | int }}"

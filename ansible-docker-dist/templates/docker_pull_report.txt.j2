@@ -1,0 +1,46 @@
+{# Tujuan      : Template tabel report docker login & pull di source server #}
+{# Caller      : tasks/write_report.yml dari playbooks/docker_pull.yml #}
+{# Dependensi  : hostvars[*].report_results.pull, docker_image, report_ts #}
+{% set src_hosts = groups['source_server'] | default([]) %}
+{% set ns = namespace(rows=[], ok=0, skip=0, unreach=0, failed=0, failures=[]) %}
+{% for h in src_hosts %}
+{%   set hv = hostvars[h] | default({}) %}
+{%   set rr = (hv.report_results | default({})).pull | default(none) %}
+{%   if h in ansible_play_hosts_all and rr is not none %}
+{%     set st = rr.status | default('FAILED') %}
+{%     set reason = rr.reason | default('-') %}
+{%     if st == 'OK' %}{% set ns.ok = ns.ok + 1 %}
+{%     elif st == 'SKIP' %}{% set ns.skip = ns.skip + 1 %}
+{%     elif st == 'UNREACHABLE' %}{% set ns.unreach = ns.unreach + 1 %}
+{%     else %}{% set ns.failed = ns.failed + 1 %}{% endif %}
+{%     if st in ['UNREACHABLE', 'FAILED'] %}
+{%       set _ = ns.failures.append({'host': h, 'ip': hv.ansible_host | default('-'), 'status': st, 'reason': reason}) %}
+{%     endif %}
+{%     set short_reason = (reason[:52] ~ '...') if (reason | length > 55) else reason %}
+{%     set _ = ns.rows.append({
+         'host': h,
+         'ip': hv.ansible_host | default('-'),
+         'badge': '[ ' ~ st ~ ' ]',
+         'short_reason': short_reason
+       }) %}
+{%   endif %}
+{% endfor %}
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+ DOCKER PULL REPORT — {{ report_ts }}
+ Image   : {{ docker_image }}
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+{{ "%-10s" | format("HOST") }} │ {{ "%-15s" | format("IP") }} │ {{ "%-15s" | format("STATUS") }} │ KETERANGAN / ALASAN
+───────────┼─────────────────┼─────────────────┼──────────────────────────────────────────────────────
+{% for r in ns.rows %}
+{{ "%-10s" | format(r.host) }} │ {{ "%-15s" | format(r.ip) }} │ {{ "%-15s" | format(r.badge) }} │ {{ r.short_reason }}
+{% endfor %}
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ TOTAL: {{ ns.rows | length }} hosts │ OK: {{ ns.ok }} │ SKIP: {{ ns.skip }} │ UNREACHABLE: {{ ns.unreach }} │ FAILED: {{ ns.failed }}
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+{% if ns.failures | length > 0 %}
+DETAIL KEGAGALAN:
+{% for f in ns.failures %}
+- {{ f.host }} ({{ f.ip }}) [{{ f.status }}]: {{ f.reason }}
+{% endfor %}
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+{% endif %}

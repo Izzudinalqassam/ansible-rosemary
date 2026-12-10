@@ -1,0 +1,62 @@
+{# Tujuan      : Template tabel report distribusi SCP tar.gz ke server Bali via server01 #}
+{# Caller      : tasks/write_report.yml dari playbooks/bali_distribute.yml #}
+{# Dependensi  : hostvars[*].report_results (source_check, dist), report_ts, report_relay_host #}
+{% set src_hosts = groups['source_server'] | default([]) %}
+{% set bali_hosts = groups['bali_servers'] | default([]) %}
+{% set ns = namespace(rows=[], ok=0, skip=0, shared=0, unreach=0, failed=0, failures=[], src_line='') %}
+{% for s in src_hosts %}
+{%   set shv = hostvars[s] | default({}) %}
+{%   set sc = (shv.report_results | default({})).source_check | default(none) %}
+{%   if sc is not none %}
+{%     set ns.src_line = s ~ ' (' ~ (shv.ansible_host | default('-')) ~ ') [ ' ~ sc.status ~ ' ] — ' ~ (sc.reason | default('-')) %}
+{%     if sc.status in ['UNREACHABLE', 'FAILED'] %}
+{%       set _ = ns.failures.append({'host': s, 'ip': shv.ansible_host | default('-'), 'status': sc.status, 'reason': 'Source Check: ' ~ (sc.reason | default('-'))}) %}
+{%     endif %}
+{%   endif %}
+{% endfor %}
+{% for h in bali_hosts %}
+{%   set hv = hostvars[h] | default({}) %}
+{%   set rr = (hv.report_results | default({})).dist | default(none) %}
+{%   if h in ansible_play_hosts_all and rr is not none %}
+{%     set st = rr.status | default('FAILED') %}
+{%     set reason = rr.reason | default('-') %}
+{%     if st == 'OK' %}{% set ns.ok = ns.ok + 1 %}
+{%     elif st == 'SKIP' %}{% set ns.skip = ns.skip + 1 %}
+{%     elif st == 'SHARED' %}{% set ns.shared = ns.shared + 1 %}
+{%     elif st == 'UNREACHABLE' %}{% set ns.unreach = ns.unreach + 1 %}
+{%     else %}{% set ns.failed = ns.failed + 1 %}{% endif %}
+{%     if st in ['UNREACHABLE', 'FAILED'] %}
+{%       set _ = ns.failures.append({'host': h, 'ip': hv.ansible_host | default('-'), 'status': st, 'reason': reason}) %}
+{%     endif %}
+{%     set short_reason = (reason[:48] ~ '...') if (reason | length > 51) else reason %}
+{%     set _ = ns.rows.append({
+         'host': h,
+         'ip': hv.ansible_host | default('-'),
+         'via': report_relay_host,
+         'badge': '[ ' ~ st ~ ' ]',
+         'short_reason': short_reason
+       }) %}
+{%   endif %}
+{% endfor %}
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+ BALI SCP DISTRIBUTE REPORT (VIA {{ report_relay_host | upper }}) — {{ report_ts }}
+ Archive : {{ image_save_dir }}/{{ image_tar_filename }} -> {{ bali_dest_dir }}/
+{% if ns.src_line %}
+ Source  : {{ ns.src_line }}
+{% endif %}
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+{{ "%-10s" | format("HOST") }} │ {{ "%-15s" | format("IP") }} │ {{ "%-10s" | format("VIA") }} │ {{ "%-15s" | format("STATUS") }} │ KETERANGAN / ALASAN
+───────────┼─────────────────┼────────────┼─────────────────┼──────────────────────────────────────────────────
+{% for r in ns.rows %}
+{{ "%-10s" | format(r.host) }} │ {{ "%-15s" | format(r.ip) }} │ {{ "%-10s" | format(r.via) }} │ {{ "%-15s" | format(r.badge) }} │ {{ r.short_reason }}
+{% endfor %}
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ TOTAL: {{ ns.rows | length }} hosts │ OK: {{ ns.ok }} │ SKIP: {{ ns.skip }} │ SHARED: {{ ns.shared }} │ UNREACHABLE: {{ ns.unreach }} │ FAILED: {{ ns.failed }}
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+{% if ns.failures | length > 0 %}
+DETAIL KEGAGALAN:
+{% for f in ns.failures %}
+- {{ f.host }} ({{ f.ip }}) [{{ f.status }}]: {{ f.reason }}
+{% endfor %}
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+{% endif %}

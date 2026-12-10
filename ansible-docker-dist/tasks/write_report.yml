@@ -1,0 +1,78 @@
+# Tujuan      : Merender tabel report dari template Jinja2, mencetak ke terminal, dan menyimpan ke partisi harian reports/YYYY-MM-DD/
+# Caller      : Final report play di ping_all.yml, bali_distribute.yml, docker_distribute.yml, docker_pull.yml
+# Dependensi  : templates/*.txt.j2, inventory/group_vars/all.yml (save_report, report_base_dir, fail_on_error)
+# Main Tasks  : Ambil timestamp lokal, render template, tampilkan di stdout, tulis file ke reports/YYYY-MM-DD/, fail jika ada error & fail_on_error=true
+# Side Effects: Menulis file report ke {{ report_base_dir }}/YYYY-MM-DD/<prefix>-YYYYMMDD-HHMMSS.txt jika save_report=true
+
+---
+- name: Inisialisasi timestamp & path partisi report harian
+  ansible.builtin.set_fact:
+    report_date: "{{ lookup('pipe', 'date +%Y-%m-%d') }}"
+    report_ts: "{{ lookup('pipe', 'date \"+%Y-%m-%d %H:%M:%S\"') }}"
+    report_file_ts: "{{ lookup('pipe', 'date +%Y%m%d-%H%M%S') }}"
+    report_relay_host: "{{ (groups['source_server'] | default(['server01']))[0] }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Hitung direktori & nama file report
+  ansible.builtin.set_fact:
+    report_dir: "{{ report_base_dir }}/{{ report_date }}"
+    report_file: "{{ report_base_dir }}/{{ report_date }}/{{ report_prefix }}-{{ report_file_ts }}.txt"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Render konten report dari template {{ report_template }}
+  ansible.builtin.set_fact:
+    report_content: "{{ lookup('template', playbook_dir ~ '/../templates/' ~ report_template) }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Tampilkan report di terminal
+  ansible.builtin.debug:
+    msg: "{{ report_content.splitlines() }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Pastikan folder partisi report harian tersedia ({{ report_dir }})
+  ansible.builtin.file:
+    path: "{{ report_dir }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when: save_report | default(true) | bool
+
+- name: Simpan file report ke {{ report_file }}
+  ansible.builtin.copy:
+    content: "{{ report_content }}\n"
+    dest: "{{ report_file }}"
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when: save_report | default(true) | bool
+
+- name: Info lokasi file report tersimpan
+  ansible.builtin.debug:
+    msg: "📄 Report tersimpan: {{ report_file }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when: save_report | default(true) | bool
+
+- name: Fail jika terdapat kegagalan dan fail_on_error aktif
+  ansible.builtin.fail:
+    msg: >-
+      ❌ Terdapat {{ report_fail_count | default(0) }} kegagalan.
+      Lihat detail di {{ report_file if (save_report | default(true) | bool) else 'output tabel di atas' }}.
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when:
+    - (report_fail_count | default(0) | int) > 0
+    - report_fail_on_error | default(fail_on_error | default(true)) | bool

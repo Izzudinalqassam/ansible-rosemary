@@ -129,10 +129,15 @@ ansible-docker-dist/
 │   ├── bali_ssh.cfg                     # (legacy, tidak dipakai playbook)
 │   └── establish_jump.sh                # (legacy, tidak dipakai playbook)
 ├── playbooks/
-│   ├── docker_distribute.yml            # Playbook utama: pull → save → SCP → load (Cikeas + Bali)
-│   ├── bali_distribute.yml              # SCP dari server01 ke tiap bali (serial default 1)
-│   ├── docker_pull.yml                  # Docker login & pull image di server01
-│   └── ping_all.yml                     # Test koneksi semua server
+│   ├── docker_distribute.yml            # Playbook utama: pull → save → SCP → load (Cikeas + Bali) + report
+│   ├── bali_distribute.yml              # SCP dari server01 ke tiap bali (serial default 1) + report
+│   ├── docker_pull.yml                  # Docker login & pull image di server01 + report
+│   └── ping_all.yml                     # Test koneksi semua server + report
+├── tasks/
+│   ├── record_failure.yml               # Klasifikasi alasan FAILED / UNREACHABLE untuk report
+│   └── write_report.yml                 # Render & simpan report ke reports/YYYY-MM-DD/
+├── templates/                           # Template Jinja2 tabel report (ping, bali-dist, distribute, pull)
+├── reports/                             # Output report berpartisi harian reports/YYYY-MM-DD/*.txt
 └── roles/
     ├── 01_pull_image/tasks/main.yml     # docker login (opsional) & docker pull di server01
     ├── 02_save_image/tasks/main.yml     # cek disk & docker save → tar.gz atomik di server01
@@ -432,6 +437,27 @@ Semua default berada di `inventory/group_vars/all.yml`:
 | `registry_url` | `registry.gitlab.com` | Registry untuk `docker login` |
 | `registry_user` | `maintenance@nodeflux.io` | Username registry |
 | `registry_password` | Env `DOCKER_REGISTRY_PASSWORD` | Token/password registry (opsional di `source_server.yml`) |
+| `save_report` | `true` | Simpan output report ke `reports/YYYY-MM-DD/` |
+| `report_base_dir` | `{{ playbook_dir }}/../reports` | Root folder report |
+| `fail_on_error` | `true` | Exit non-zero setelah report ditulis jika ada host `FAILED`/`UNREACHABLE` pada distribute/pull |
+| `ping_fail_on_error` | `false` | Default `false` agar `ping_all.yml` tetap selesai mencetak/menyimpan tabel tanpa abort |
+
+---
+
+## 📊 Reports (Partisi Harian)
+
+Setiap eksekusi playbook (`ping_all.yml`, `docker_pull.yml`, `bali_distribute.yml`, `docker_distribute.yml`) otomatis mencetak tabel ringkasan ke terminal dan menyimpannya ke partisi harian:
+
+```text
+reports/
+└── YYYY-MM-DD/
+    ├── ping-YYYYMMDD-HHMMSS.txt
+    ├── pull-YYYYMMDD-HHMMSS.txt
+    ├── bali-dist-YYYYMMDD-HHMMSS.txt
+    └── distribute-YYYYMMDD-HHMMSS.txt
+```
+
+Jika ada host yang `[ UNREACHABLE ]` atau `[ FAILED ]`, report menampilkan penyebabnya langsung di kolom `KETERANGAN / ALASAN` dan rincian lengkap di bagian `DETAIL KEGAGALAN:` (mis. `SSH Connection timed out`, `Auth SSH gagal (sshpass rc=5)`, `No space left on device`, `Connection reset by peer`, `Sudo auth gagal`, dsb.).
 
 ---
 

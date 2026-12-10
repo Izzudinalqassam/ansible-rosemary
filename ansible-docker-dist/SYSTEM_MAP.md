@@ -24,7 +24,7 @@ Laptop ──SSH──▶ server01 ──SCP/SSH──▶ Server Bali (10.18.200
     - `[cikeas_servers]`: `server01`–`server14`
     - `[bali_servers]`: `bali01`–`bali19` (pasangan `bali11/12`, `bali13/14`, `bali15/16`, `bali18/19` berbagi IP)
     - `[target_servers:children]`: parent group = `cikeas_servers` + `bali_servers`
-  - [group_vars/all.yml](file:///home/rosemary/ansible-alqa/ansible-docker-dist/inventory/group_vars/all.yml): Single source of truth untuk variabel non-secret (`docker_image`, auto-derived `image_tar_filename`, `image_save_dir`, `cikeas_dest_dir`, `bali_dest_dir`, `cleanup_tar`, `force_pull`, `force_save`, `registry_url`, `registry_user`, `registry_password` via env `DOCKER_REGISTRY_PASSWORD`, `ssh_common_opts`).
+  - [group_vars/all.yml](file:///home/rosemary/ansible-alqa/ansible-docker-dist/inventory/group_vars/all.yml): Single source of truth untuk variabel non-secret (`docker_image`, auto-derived `image_tar_filename`, `image_save_dir`, `cikeas_dest_dir`, `bali_dest_dir`, `cleanup_tar`, `force_pull`, `force_save`, `registry_url`, `registry_user`, `registry_password` via env `DOCKER_REGISTRY_PASSWORD`, `ssh_common_opts`, `save_report`, `report_base_dir`, `fail_on_error`, `ping_fail_on_error`).
   - [group_vars/cikeas_servers.yml](file:///home/rosemary/ansible-alqa/ansible-docker-dist/inventory/group_vars/cikeas_servers.yml): Credential Cikeas (gitignored)
   - [group_vars/bali_servers.yml](file:///home/rosemary/ansible-alqa/ansible-docker-dist/inventory/group_vars/bali_servers.yml): Credential Bali dipakai `server01` via `SSHPASS` env (gitignored)
   - [group_vars/source_server.yml.example](file:///home/rosemary/ansible-alqa/ansible-docker-dist/inventory/group_vars/source_server.yml.example) & [hosts.ini.example](file:///home/rosemary/ansible-alqa/ansible-docker-dist/inventory/hosts.ini.example): Template tanpa credential asli.
@@ -44,6 +44,16 @@ Laptop ──SSH──▶ server01 ──SCP/SSH──▶ Server Bali (10.18.200
   - [docker_pull.yml](file:///home/rosemary/ansible-alqa/ansible-docker-dist/playbooks/docker_pull.yml): Login registry (via env `DOCKER_REGISTRY_PASSWORD` atau `group_vars/source_server.yml`) & pull image di `server01` (`tags: pull`)
   - [ping_all.yml](file:///home/rosemary/ansible-alqa/ansible-docker-dist/playbooks/ping_all.yml): Test koneksi semua server (`tags: ping_cikeas,cikeas` dan `tags: ping_bali,bali` dengan dedup shared-IP)
 
+- [tasks/](file:///home/rosemary/ansible-alqa/ansible-docker-dist/tasks/)
+  - [record_failure.yml](file:///home/rosemary/ansible-alqa/ansible-docker-dist/tasks/record_failure.yml): Mengklasifikasikan error SSH/`sshpass`/disk/sudo/docker dari `rescue` block ke `report_results` (dengan menyaring noise OpenSSH).
+  - [write_report.yml](file:///home/rosemary/ansible-alqa/ansible-docker-dist/tasks/write_report.yml): Render tabel dari `templates/`, cetak ke terminal, dan simpan ke partisi harian `reports/YYYY-MM-DD/<prefix>-YYYYMMDD-HHMMSS.txt`.
+
+- [templates/](file:///home/rosemary/ansible-alqa/ansible-docker-dist/templates/)
+  - `ping_report.txt.j2`, `bali_distribute_report.txt.j2`, `docker_distribute_report.txt.j2`, `docker_pull_report.txt.j2`: Template tabel report lengkap dengan ringkasan total & `DETAIL KEGAGALAN`.
+
+- [reports/](file:///home/rosemary/ansible-alqa/ansible-docker-dist/reports/)
+  - Output runtime berpartisi harian `reports/YYYY-MM-DD/` (gitignored kecuali `.gitkeep`).
+
 - [roles/](file:///home/rosemary/ansible-alqa/ansible-docker-dist/roles/)
   - `01_pull_image`: Cek Docker, opsional `docker login --password-stdin`, `docker pull` async, & verifikasi image di `source_server`
   - `02_save_image`: Cek disk space, `docker save | gzip` dengan `set -euo pipefail` ke `.tmp` + `chmod 0644` + `mv` atomik di `source_server`
@@ -61,3 +71,4 @@ docker pull [image] di server01
 ## Perubahan Signifikan Terakhir (2026-12-10)
 - Audit & hardening menyeluruh: sentralisasi vars di `inventory/group_vars/all.yml`, hapus hardcoded GitLab PAT & password SSH dari tracked files, perluas `.gitignore` untuk semua `group_vars/*.yml` credential.
 - Perbaikan correctness & integritas data: hilangkan substring bug `'EXISTS' in 'NOT_EXISTS'` / `'LOADED' in 'NOT_LOADED'`, aktifkan `pipefail` + transfer `.tmp` atomik + verifikasi ukuran byte + cek disk space sebelum save/SCP, dedup shared-IP Bali (`bali11/12`, `13/14`, `15/16`, `18/19`), dan kecualikan `server01` dari Phase 3a/4a.
+- Daily-partitioned reporting (`reports/YYYY-MM-DD/<prefix>-YYYYMMDD-HHMMSS.txt`): seluruh playbook menangkap `UNREACHABLE` dan `FAILED` via `ignore_unreachable: true` + `block`/`rescue`, mengklasifikasikan alasan gagal ke tabel & seksi `DETAIL KEGAGALAN` tanpa membocorkan credential.
