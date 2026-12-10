@@ -31,3 +31,19 @@ Kembalikan `dest:` ke `{{ playbook_dir }}/../reports/...` di kedua role jika ing
 
 ## Catatan / TODO
 - [[2026-12-09_init-ansible-node-healthcheck]]
+
+---
+
+## Update 16:56 — Penamaan File Report Pakai Jam Selesai Eksekusi
+
+### Tujuan
+Memastikan nama file laporan di `reports/YYYY-MM-DD/` mencantumkan jam-menit-detik selesai eksekusi (`YYYY-MM-DD_HH-MM-SS`) agar mudah dibaca dan sesuai waktu selesai playbook.
+
+### Perubahan
+- `roles/check_master_streams/tasks/main.yml` — ambil `report_finish_ts` (`%Y-%m-%d_%H-%M-%S`) tepat sebelum menulis `check_{{ report_finish_ts }}.txt`.
+- `roles/verify_restarted_nodes/tasks/main.yml` — gabungkan penyimpanan laporan ke satu blok di akhir Phase 3 tepat setelah ringkasan selesai, memakai `healthcheck_{{ report_finish_ts }}.txt`.
+- `README.md` & `SYSTEM_MAP.md` — perbarui format nama file report.
+
+### Verifikasi
+- `--syntax-check` lulus untuk semua playbook.
+- Simulasi lokal `check_nodes.yml` & `check_and_restart.yml` menghasilkan file dengan jam selesai eksekusi (`≥ verify_timestamp`) di `reports/2026-12-10/`.

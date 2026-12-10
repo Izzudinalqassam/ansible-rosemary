@@ -23,4 +23,4 @@ Project Ansible untuk mengecek status endpoint seluruh node VisionAIre (`node 1`
 - `roles/check_master_streams/`: build `node_registry`, parallel HTTP healthcheck, render `templates/check_table.j2`, `add_host` ke `restart_targets`.
 - `roles/restart_down_nodes/`: resolve direktori compose (`node_map` + fallback `v4-node-N` / `v4-node-0N`), deteksi `docker-compose` vs `docker compose`, restart selektif node `DOWN` (`down_up` atau `restart`).
 - `roles/verify_restarted_nodes/`: polling pemulihan, render `templates/summary_table.j2`, simpan report ke partisi harian `reports/YYYY-MM-DD/`.
-- `reports/` & `logs/`: output runtime (partisi `reports/YYYY-MM-DD/` dibuat otomatis tiap hari; gitignored, hanya `.gitkeep` yang di-commit).
+- `reports/` & `logs/`: output runtime (partisi `reports/YYYY-MM-DD/{check,healthcheck}_YYYY-MM-DD_HH-MM-SS.txt` dibuat otomatis saat selesai eksekusi; gitignored, hanya `.gitkeep` yang di-commit).

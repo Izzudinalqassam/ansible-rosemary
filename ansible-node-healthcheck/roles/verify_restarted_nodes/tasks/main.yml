@@ -4,33 +4,14 @@
 # Caller      : playbooks/check_and_restart.yml (PHASE 3 pada v4_master)
 # Dependensi  : Facts precheck_results & down_nodes (PHASE 1), restart_results (PHASE 2)
 # Main Functions: Poll endpoint node yang sempat DOWN, bangun summary_rows, cetak tabel, simpan report
-# Side Effects: Opsional tulis file laporan ke reports/healthcheck-<ts>.txt; fail jika fail_if_still_down=true
+# Side Effects: Opsional tulis file laporan ke reports/YYYY-MM-DD/healthcheck_<ts>.txt; fail jika fail_if_still_down=true
 # ==============================================================================
-
-# ─── Pastikan folder partisi harian reports/YYYY-MM-DD tersedia ────────────────
-- name: Pastikan folder partisi report tanggal hari ini tersedia
-  ansible.builtin.file:
-    path: "{{ report_dir }}"
-    state: directory
-    mode: "0755"
-  delegate_to: localhost
-  when: save_report | bool
 
 # ─── Jalur 1: Semua node sudah sehat saat pre-check ───────────────────────────
 - name: Tampilkan status semua node sehat (tidak ada yang di-restart)
   ansible.builtin.debug:
     msg: "Semua {{ precheck_results | length }} node sehat (HTTP {{ healthcheck_expected_code }}) — tidak ada service yang perlu di-restart."
   when: down_nodes | length == 0
-
-- name: Simpan laporan all-healthy ke folder reports/
-  ansible.builtin.copy:
-    content: "{{ precheck_table }}\n"
-    dest: "{{ report_dir }}/healthcheck-{{ run_file_ts }}.txt"
-    mode: "0644"
-  delegate_to: localhost
-  when:
-    - down_nodes | length == 0
-    - save_report | bool
 
 # ─── Jalur 2: Dry-run (ada node DOWN, tapi tanpa restart) ──────────────────────
 - name: Susun ringkasan simulasi DRY-RUN
@@ -201,15 +182,26 @@
     msg: "{{ summary_table }}"
   when: down_nodes | length > 0
 
-- name: Simpan laporan lengkap (pre-check + post-check) ke folder reports/
+- name: Ambil waktu selesai untuk penamaan report
+  ansible.builtin.set_fact:
+    report_finish_ts: "{{ lookup('pipe', 'date +\"%Y-%m-%d_%H-%M-%S\"') }}"
+  when: save_report | bool
+
+- name: Pastikan folder partisi report tanggal hari ini tersedia
+  ansible.builtin.file:
+    path: "{{ playbook_dir }}/../reports/{{ report_finish_ts[:10] }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  when: save_report | bool
+
+- name: Simpan laporan healthcheck ke folder partisi harian
   ansible.builtin.copy:
-    content: "{{ precheck_table }}\n\n{{ summary_table }}\n"
-    dest: "{{ report_dir }}/healthcheck-{{ run_file_ts }}.txt"
+    content: "{{ (precheck_table ~ '\n') if (down_nodes | length == 0) else (precheck_table ~ '\n\n' ~ summary_table ~ '\n') }}"
+    dest: "{{ playbook_dir }}/../reports/{{ report_finish_ts[:10] }}/healthcheck_{{ report_finish_ts }}.txt"
     mode: "0644"
   delegate_to: localhost
-  when:
-    - down_nodes | length > 0
-    - save_report | bool
+  when: save_report | bool
 
 - name: Gagalkan playbook jika ada node yang masih DOWN dan fail_if_still_down=true
   ansible.builtin.fail:

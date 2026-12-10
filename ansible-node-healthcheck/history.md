@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-10 16:56 — Penamaan file report pakai jam selesai eksekusi (YYYY-MM-DD_HH-MM-SS)
+- **Status:** done
+- **Diubah:** `roles/check_master_streams/tasks/main.yml`, `roles/verify_restarted_nodes/tasks/main.yml`, `README.md`, `SYSTEM_MAP.md` — memindahkan pengambilan `report_finish_ts` ke akhir role tepat sebelum menyimpan report sehingga nama file (`check_YYYY-MM-DD_HH-MM-SS.txt` dan `healthcheck_YYYY-MM-DD_HH-MM-SS.txt`) mencerminkan jam selesai eksekusi yang mudah dibaca.
+- **Blocker:** none
+- **Last State / Next Step:** `--syntax-check` dan simulasi lokal untuk `check_nodes.yml` serta `check_and_restart.yml` terverifikasi membuat file bernama waktu selesai di `reports/2026-12-10/`.
+
 ## 2026-12-10 14:02 — Sanitasi username server ke placeholder example
 - **Status:** done
 - **Diubah:** `inventory/group_vars/all.yml.example`, `inventory/hosts.ini.example`, `README.md`, `history.md`, `history/2026-12-09_init-ansible-node-healthcheck.md` — mengganti username server asli pada file tracked menjadi placeholder `your_ssh_user` / `/home/your_ssh_user` (inventory lokal & `group_vars/all.yml` tetap memakai nilai asli).
