@@ -1,5 +1,11 @@
 # History
 
+## 2026-12-10 13:42 — Fix runtime bug command -v sshpass, stdin placement, & stdout_lines match
+- **Status:** done
+- **Diubah:** `roles/03_distribute_image/tasks/main.yml`, `roles/01_pull_image/tasks/main.yml`, `playbooks/docker_distribute.yml`, `playbooks/bali_distribute.yml`, `playbooks/ping_all.yml` — mengganti `ansible.builtin.command` (`argv: [command, -v, sshpass]`) menjadi `ansible.builtin.shell: command -v sshpass` (karena `command` adalah shell builtin), memindahkan `stdin:` sejajar `argv:`, dan memakai `stdout_lines` untuk pencocokan `IMAGE_LOADED`/`IMAGE_MISSING`/`pong`.
+- **Blocker:** none
+- **Last State / Next Step:** Arsitektur relay Cikeas (`server01`) → Bali terverifikasi via `--syntax-check` dan uji eksekusi lokal. Siap diuji ke server via `ansible-playbook playbooks/ping_all.yml`.
+
 ## 2026-12-10 13:25 — Audit & hardening ansible-docker-dist (bug fix, atomic transfer, security)
 - **Status:** done
 - **Diubah:** `.gitignore`, `ansible.cfg`, `inventory/group_vars/all.yml`, `inventory/group_vars/source_server.yml.example`, `inventory/bali_ssh.cfg`, `inventory/establish_jump.sh`, `roles/01_pull_image/tasks/main.yml`, `roles/02_save_image/tasks/main.yml`, `roles/03_distribute_image/tasks/main.yml`, `roles/04_load_image/tasks/main.yml`, `playbooks/docker_distribute.yml`, `playbooks/bali_distribute.yml`, `playbooks/docker_pull.yml`, `playbooks/ping_all.yml`, `SYSTEM_MAP.md`, `readme.md` — memperbaiki bug logika substring (`EXISTS` in `NOT_EXISTS`, `LOADED` in `NOT_LOADED`), non-pipefail `docker save | gzip`, transfer non-atomik, shared-IP race condition di Bali, hardcoded secret/IP, serta sentralisasi variabel & tags.

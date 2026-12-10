@@ -43,3 +43,8 @@ git checkout -- .
 - Segera rotasi token GitLab PAT dan password SSH (`cikeas_servers` / `bali_servers`) yang sebelumnya tercatat di git history.
 - Set `WIKI_LLM_DIR` dan `OBSIDIAN_VAULT` lalu mirror dev history ini jika diperlukan.
 - Jalankan `ansible-playbook playbooks/ping_all.yml` dari control node untuk uji koneksi ke cluster nyata.
+
+## Update 13:42 — Fix runtime shell builtin `command -v sshpass` & hardening line match
+- Mengganti `ansible.builtin.command` (`argv: [command, -v, sshpass]`) menjadi `ansible.builtin.shell: command -v sshpass` di `roles/03_distribute_image/tasks/main.yml`, `playbooks/docker_distribute.yml` (Phase 3b & 4b), `playbooks/bali_distribute.yml`, dan `playbooks/ping_all.yml` karena `command` adalah shell builtin (bukan binary `/usr/bin/command`).
+- Memindahkan `stdin:` agar sejajar `argv:` di `roles/01_pull_image/tasks/main.yml`.
+- Mengganti cek `stdout | trim == ...` menjadi cek baris eksak di `stdout_lines` (`'IMAGE_LOADED' in ...`, `'IMAGE_MISSING' in ...`, `'pong' in ...`) agar tahan terhadap banner/MOTD remote `.bashrc`.

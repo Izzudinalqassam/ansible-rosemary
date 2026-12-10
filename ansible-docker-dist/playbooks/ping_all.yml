@@ -35,11 +35,7 @@
         source_server_name: "{{ groups['source_server'][0] }}"
 
     - name: Preflight — Cek sshpass terinstall di {{ source_server_name }}
-      ansible.builtin.command:
-        argv:
-          - command
-          - -v
-          - sshpass
+      ansible.builtin.shell: command -v sshpass
       delegate_to: "{{ source_server_name }}"
       run_once: true
       register: source_sshpass_check
@@ -89,4 +85,4 @@
         msg: "✅ {{ inventory_hostname }} ({{ ansible_host }}) — CONNECTED (via {{ source_server_name }})"
       when:
         - _primary_host_for_ip == inventory_hostname
-        - (bali_ping.stdout | trim) == 'pong'
+        - "'pong' in (bali_ping.stdout_lines | default([]))"

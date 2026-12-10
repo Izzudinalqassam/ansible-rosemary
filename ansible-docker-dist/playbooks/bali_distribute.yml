@@ -82,11 +82,7 @@
       run_once: true
 
     - name: Preflight — Cek sshpass terinstall di {{ source_server_name }}
-      ansible.builtin.command:
-        argv:
-          - command
-          - -v
-          - sshpass
+      ansible.builtin.shell: command -v sshpass
       delegate_to: "{{ source_server_name }}"
       run_once: true
       register: source_sshpass_check

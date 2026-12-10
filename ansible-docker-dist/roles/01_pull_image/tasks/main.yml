@@ -28,7 +28,6 @@
       - -u
       - "{{ registry_user }}"
       - --password-stdin
-  args:
     stdin: "{{ registry_password }}"
   when: (registry_password | default('') | length) > 0
   changed_when: false

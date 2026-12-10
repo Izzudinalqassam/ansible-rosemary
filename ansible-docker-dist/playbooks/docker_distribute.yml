@@ -99,11 +99,7 @@
       run_once: true
 
     - name: Preflight — Cek sshpass terinstall di source server
-      ansible.builtin.command:
-        argv:
-          - command
-          - -v
-          - sshpass
+      ansible.builtin.shell: command -v sshpass
       delegate_to: "{{ source_server_name }}"
       run_once: true
       register: source_sshpass_check
@@ -284,11 +280,7 @@
         source_server_name: "{{ groups['source_server'][0] }}"
 
     - name: Preflight — Cek sshpass terinstall di source server
-      ansible.builtin.command:
-        argv:
-          - command
-          - -v
-          - sshpass
+      ansible.builtin.shell: command -v sshpass
       delegate_to: "{{ source_server_name }}"
       run_once: true
       register: source_sshpass_check
@@ -339,7 +331,7 @@
         msg: "Image {{ docker_image }} sudah ada di {{ inventory_hostname }}, skip."
       when:
         - _primary_host_for_ip == inventory_hostname
-        - (bali_image_check.stdout | trim) == 'IMAGE_LOADED'
+        - "'IMAGE_LOADED' in (bali_image_check.stdout_lines | default([]))"
 
     - name: "⏳ Docker load di {{ inventory_hostname }} (via {{ source_server_name }})"
       ansible.builtin.shell: |
@@ -356,7 +348,7 @@
       no_log: true
       when:
         - _primary_host_for_ip == inventory_hostname
-        - (bali_image_check.stdout | trim) == 'IMAGE_MISSING'
+        - "'IMAGE_MISSING' in (bali_image_check.stdout_lines | default([]))"
       async: 1800
       poll: 15
       register: bali_load_result
