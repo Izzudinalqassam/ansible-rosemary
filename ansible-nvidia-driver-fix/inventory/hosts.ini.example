@@ -1,0 +1,17 @@
+# ==============================================================================
+# Tujuan      : Template inventory server GPU untuk cek & fix driver NVIDIA
+# Caller      : Disalin menjadi inventory/hosts.ini sebelum dijalankan
+# Dependensi  : inventory/group_vars/all.yml
+# Main Functions: Mendefinisikan group [gpu_servers] beserta contoh override per host
+# Side Effects: None
+# ==============================================================================
+
+[gpu_servers]
+server01 ansible_host=10.200.168.xx server_label="Analytic 1"
+server02 ansible_host=10.200.168.xx server_label="Analytic 2"
+server03 ansible_host=10.200.168.xx server_label="Analytic 3"
+
+# Contoh override per host jika diperlukan:
+# server04 ansible_host=10.200.168.xx server_label="Analytic 4" nvidia_driver_version="550"
+# server05 ansible_host=10.200.168.xx server_label="Mini PC" expect_gpu=false
+# server06 ansible_host=10.200.168.xx server_label="Edge 1" ansible_user="other_ssh_user"

@@ -1,0 +1,111 @@
+---
+# ==============================================================================
+# Tujuan      : Memulihkan server dengan error NVML Driver/library version mismatch
+# Caller      : playbooks/fix_nvidia.yml (PHASE 2A)
+# Dependensi  : ansible.builtin.reboot, roles/nvidia_hold, roles/nvidia_fix_reinstall (opsional eskalasi)
+# Main Functions: Reboot -> verifikasi nvidia-smi -> apt-mark hold -> eskalasi reinstall jika masih gagal
+# Side Effects: Reboot server target, apt-mark hold paket NVIDIA, atau reinstall driver jika eskalasi aktif
+# ==============================================================================
+
+- name: "Fix Mismatch (Dry-Run): Simulasi reboot & hold"
+  ansible.builtin.set_fact:
+    nvidia_action_taken: "DRY_RUN: REBOOT+HOLD"
+    nvidia_final_status: "DRY_RUN"
+  when: (dry_run | default(false) | bool) or ansible_check_mode
+
+- name: "Fix Mismatch: Reboot, verifikasi, hold (dan eskalasi jika masih gagal)"
+  when:
+    - not (dry_run | default(false) | bool)
+    - not ansible_check_mode
+  block:
+    - name: "Fix Mismatch: Reboot server untuk sinkronkan kernel module & library NVIDIA"
+      ansible.builtin.reboot:
+        msg: "Reboot otomatis oleh Ansible (ansible-nvidia-driver-fix) - pulihkan NVML mismatch"
+        reboot_timeout: "{{ reboot_wait_timeout | default(600) }}"
+        connect_timeout: 20
+        pre_reboot_delay: 5
+        post_reboot_delay: 15
+        test_command: whoami
+      register: mismatch_reboot
+
+    - name: "Fix Mismatch: Verifikasi nvidia-smi pasca-reboot"
+      ansible.builtin.command: nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
+      register: post_reboot_smi
+      changed_when: false
+      failed_when: false
+      until: post_reboot_smi.rc == 0
+      retries: "{{ post_reboot_smi_retries | default(4) }}"
+      delay: "{{ post_reboot_smi_delay | default(5) }}"
+
+    - name: "Fix Mismatch: Berhasil pulih setelah reboot"
+      when: post_reboot_smi.rc == 0
+      block:
+        - name: "Fix Mismatch: Terapkan hold paket NVIDIA agar tidak auto-update lagi"
+          ansible.builtin.include_role:
+            name: nvidia_hold
+          vars:
+            nvidia_hold_action: "hold"
+          when: nvidia_hold_packages | default(true) | bool
+
+        - name: "Fix Mismatch: Tunggu Docker service aktif jika terinstall"
+          ansible.builtin.command: systemctl is-active docker
+          register: docker_after_reboot
+          changed_when: false
+          failed_when: false
+          until: "(docker_after_reboot.stdout | default('') | trim) != 'activating'"
+          retries: 12
+          delay: 5
+          when: wait_docker_after_reboot | default(true) | bool
+
+        - name: "Fix Mismatch: Catat hasil pemulihan"
+          ansible.builtin.set_fact:
+            nvidia_action_taken: "{{ 'REBOOT+HOLD' if (nvidia_hold_packages | default(true) | bool) else 'REBOOT' }}"
+            nvidia_after_version: "{{ ((post_reboot_smi.stdout_lines | default([]) | first | default('')).split(',')[-1]) | trim | default('-') }}"
+            nvidia_after_hold: "{{ nvidia_after_hold | default(nvidia_hold_status | default('UNHELD')) }}"
+            nvidia_final_status: "RECOVERED"
+            nvidia_error_detail: ""
+
+    - name: "Fix Mismatch: Eskalasi ke clean reinstall karena nvidia-smi masih gagal pasca-reboot"
+      when:
+        - post_reboot_smi.rc != 0
+        - escalate_mismatch_to_reinstall | default(true) | bool
+      block:
+        - name: "Fix Mismatch: Tandai status eskalasi"
+          ansible.builtin.set_fact:
+            nvidia_escalated_from_mismatch: true
+
+        - name: "Fix Mismatch: Jalankan role nvidia_fix_reinstall"
+          ansible.builtin.include_role:
+            name: nvidia_fix_reinstall
+
+    - name: "Fix Mismatch: Kumpulkan diagnostik jika gagal tanpa eskalasi"
+      when:
+        - post_reboot_smi.rc != 0
+        - not (escalate_mismatch_to_reinstall | default(true) | bool)
+      block:
+        - name: "Fix Mismatch: Ambil info Secure Boot, kernel, dan dmesg"
+          ansible.builtin.shell: |
+            echo "SB=$(mokutil --sb-state 2>/dev/null | head -1 || echo unknown)"
+            echo "KERNEL=$(uname -r)"
+            echo "DMESG=$(dmesg 2>/dev/null | grep -iE 'nvidia|nvrm' | tail -n 5 | tr '\n' ';' || true)"
+          register: mismatch_diag
+          changed_when: false
+          failed_when: false
+
+        - name: "Fix Mismatch: Catat status FAILED"
+          ansible.builtin.set_fact:
+            nvidia_action_taken: "REBOOT"
+            nvidia_after_version: "-"
+            nvidia_final_status: "FAILED"
+            nvidia_error_detail: >-
+              nvidia-smi masih gagal pasca-reboot (rc={{ post_reboot_smi.rc }}):
+              {{ ((post_reboot_smi.stdout | default('')) ~ ' ' ~ (post_reboot_smi.stderr | default(''))) | trim }}
+              | {{ mismatch_diag.stdout_lines | default([]) | join(' | ') }}
+
+  rescue:
+    - name: "Fix Mismatch: Catat kegagalan reboot/verifikasi"
+      ansible.builtin.set_fact:
+        nvidia_action_taken: "REBOOT"
+        nvidia_after_version: "-"
+        nvidia_final_status: "FAILED"
+        nvidia_error_detail: "{{ ansible_failed_result.msg | default('Gagal saat reboot/verifikasi MISMATCH') }}"

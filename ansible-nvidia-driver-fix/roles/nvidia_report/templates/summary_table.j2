@@ -1,0 +1,38 @@
+{# ============================================================================
+   Tujuan      : Template tabel ringkasan hasil remediasi / hold driver NVIDIA per server
+   Caller      : roles/nvidia_report/tasks/main.yml (report_mode == 'fix' | 'hold')
+   Dependensi  : Facts report_rows, report_timestamp, dry_run
+   Side Effects: None (output string ke terminal & opsional file report)
+   ============================================================================ #}
+{%- set healthy_cnt = report_rows | selectattr('result', 'equalto', 'HEALTHY') | list | length -%}
+{%- set recovered_cnt = report_rows | selectattr('result', 'equalto', 'RECOVERED') | list | length -%}
+{%- set hold_cnt = report_rows | selectattr('result', 'equalto', 'HOLD_APPLIED') | list | length -%}
+{%- set unhold_cnt = report_rows | selectattr('result', 'equalto', 'UNHOLD_APPLIED') | list | length -%}
+{%- set dry_cnt = report_rows | selectattr('result', 'equalto', 'DRY_RUN') | list | length -%}
+{%- set skip_cnt = report_rows | selectattr('result', 'equalto', 'SKIPPED') | list | length -%}
+{%- set manual_cnt = report_rows | selectattr('result', 'equalto', 'NEEDS_MANUAL') | list | length -%}
+{%- set failed_cnt = report_rows | selectattr('result', 'equalto', 'FAILED') | list | length -%}
+{%- set unreach_cnt = report_rows | selectattr('result', 'equalto', 'UNREACHABLE') | list | length -%}
+═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+ RINGKASAN NVIDIA DRIVER {{ (report_mode | default('fix') | upper) }}{% if dry_run | default(false) | bool %} [DRY-RUN]{% endif %} — {{ report_timestamp }}
+═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+{{ "%-14s" | format("HOST") }} │ {{ "%-15s" | format("IP") }} │ {{ "%-12s" | format("BEFORE") }} │ {{ "%-34s" | format("ACTION") }} │ {{ "%-10s" | format("AFTER VER") }} │ {{ "%-12s" | format("HOLD") }} │ RESULT
+───────────────┼─────────────────┼──────────────┼────────────────────────────────────┼────────────┼──────────────┼──────────────────
+{% for r in report_rows %}
+{{ "%-14s" | format(r.host[:14]) }} │ {{ "%-15s" | format(r.ip[:15]) }} │ {{ "%-12s" | format(r.status) }} │ {{ "%-34s" | format(r.action[:34]) }} │ {{ "%-10s" | format(r.after_ver[:10]) }} │ {{ "%-12s" | format(r.hold_after[:12]) }} │ [ {{ r.result }} ]
+{% endfor %}
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+{% if dry_run | default(false) | bool %}
+ MODE DRY-RUN: {{ dry_cnt }} server disimulasikan (tidak ada reboot, purge, install, atau hold yang dijalankan)
+{% else %}
+ TOTAL: {{ report_rows | length }} │ HEALTHY: {{ healthy_cnt }} │ RECOVERED: {{ recovered_cnt }} │ HOLD_APPLIED: {{ hold_cnt }}{% if unhold_cnt > 0 %} │ UNHOLD_APPLIED: {{ unhold_cnt }}{% endif %} │ SKIPPED: {{ skip_cnt }} │ MANUAL: {{ manual_cnt }} │ FAILED: {{ failed_cnt }} │ UNREACHABLE: {{ unreach_cnt }}
+{% endif %}
+═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+{%- set diag_rows = report_rows | selectattr('result', 'in', ['FAILED', 'NEEDS_MANUAL', 'UNREACHABLE']) | list -%}
+{% if diag_rows | length > 0 %}
+
+DIAGNOSTICS:
+{% for r in diag_rows %}
+- [{{ r.host }} / {{ r.ip }}] ({{ r.result }}): {{ r.error_detail }}
+{% endfor %}
+{% endif %}

@@ -1,0 +1,126 @@
+---
+# ==============================================================================
+# Tujuan      : Mengumpulkan hasil diagnose/fix seluruh host, cetak tabel terminal, & simpan report
+# Caller      : playbooks/check_nvidia.yml, playbooks/fix_nvidia.yml, playbooks/hold_nvidia.yml
+# Dependensi  : hostvars dari roles/nvidia_diagnose & fix roles, templates/check_table.j2, summary_table.j2
+# Main Functions: Build report_rows dari ansible_play_hosts_all -> render tabel -> print -> simpan ke reports/
+# Side Effects: Menulis file report ke reports/YYYY-MM-DD/<mode>_<timestamp>.txt jika save_report=true
+# ==============================================================================
+
+- name: "Report: Ambil timestamp lokal untuk header dan nama file report"
+  ansible.builtin.command: date "+%Y-%m-%d %H:%M:%S|%Y-%m-%d|%Y-%m-%d_%H-%M-%S"
+  register: report_date_cmd
+  delegate_to: localhost
+  run_once: true
+  changed_when: false
+  check_mode: false
+
+- name: "Report: Susun baris laporan dari seluruh host target"
+  ansible.builtin.set_fact:
+    report_timestamp: "{{ report_date_cmd.stdout.split('|')[0] }}"
+    report_date_dir: "{{ report_date_cmd.stdout.split('|')[1] }}"
+    report_run_timestamp: "{{ report_date_cmd.stdout.split('|')[2] }}"
+    report_rows: >-
+      {%- set rows = [] -%}
+      {%- for h in ansible_play_hosts_all -%}
+        {%- set hv = hostvars[h] | default({}) -%}
+        {%- set diagnosed = hv.nvidia_diagnosed | default(false) | bool -%}
+        {%- set ip = hv.ansible_host | default(h) -%}
+        {%- set label = hv.nvidia_server_label | default(hv.server_label | default(h)) -%}
+        {%- if not diagnosed -%}
+          {%- set _ = rows.append({
+            'host': h,
+            'label': label,
+            'ip': ip,
+            'gpu': '-',
+            'status': 'UNREACHABLE',
+            'before_ver': '-',
+            'hold_before': '-',
+            'recommended': '-',
+            'action': 'UNREACHABLE',
+            'after_ver': '-',
+            'hold_after': '-',
+            'result': 'UNREACHABLE',
+            'error_detail': 'Host tidak dapat dihubungi saat diagnosis awal (cek SSH/network).'
+          }) -%}
+        {%- else -%}
+          {%- set raw_final = hv.nvidia_final_status | default('PENDING') -%}
+          {%- set final_res = 'FAILED' if raw_final == 'PENDING' else raw_final -%}
+          {%- set action_str = 'UNREACHABLE_DURING_FIX' if raw_final == 'PENDING' else (hv.nvidia_action_taken | default('NONE')) -%}
+          {%- set err_str = 'Host menjadi unreachable atau terhenti saat proses fix/reboot.' if raw_final == 'PENDING' else (hv.nvidia_error_detail | default('')) -%}
+          {%- set _ = rows.append({
+            'host': h,
+            'label': label,
+            'ip': ip,
+            'gpu': hv.nvidia_gpu_name | default('-'),
+            'status': hv.nvidia_status | default('UNKNOWN'),
+            'before_ver': hv.nvidia_before_version | default('-'),
+            'hold_before': hv.nvidia_hold_status | default('-'),
+            'recommended': hv.nvidia_recommended_pkg_preview | default('-'),
+            'action': action_str,
+            'after_ver': hv.nvidia_after_version | default('-'),
+            'hold_after': hv.nvidia_after_hold | default('-'),
+            'result': final_res,
+            'error_detail': err_str
+          }) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ rows }}
+  delegate_to: localhost
+  run_once: true
+
+- name: "Report: Render tabel laporan ({{ report_mode | default('fix') }})"
+  ansible.builtin.set_fact:
+    rendered_report_table: >-
+      {{
+        lookup('template', 'check_table.j2')
+        if (report_mode | default('fix')) == 'check'
+        else lookup('template', 'summary_table.j2')
+      }}
+  delegate_to: localhost
+  run_once: true
+
+- name: "Report: Tampilkan tabel ringkasan di terminal"
+  ansible.builtin.debug:
+    msg: "{{ rendered_report_table.split('\n') }}"
+  delegate_to: localhost
+  run_once: true
+
+- name: "Report: Pastikan direktori reports harian tersedia"
+  ansible.builtin.file:
+    path: "{{ playbook_dir }}/../reports/{{ report_date_dir }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  run_once: true
+  check_mode: false
+  when:
+    - save_report | default(true) | bool
+    - report_save_file | default(true) | bool
+
+- name: "Report: Simpan hasil ke file report harian"
+  ansible.builtin.copy:
+    dest: "{{ playbook_dir }}/../reports/{{ report_date_dir }}/{{ report_mode | default('fix') }}_{{ report_run_timestamp }}.txt"
+    content: "{{ rendered_report_table }}\n"
+    mode: "0644"
+  delegate_to: localhost
+  run_once: true
+  check_mode: false
+  when:
+    - save_report | default(true) | bool
+    - report_save_file | default(true) | bool
+
+- name: "Report: Hitung host yang belum pulih (FAILED / UNREACHABLE)"
+  ansible.builtin.set_fact:
+    unresolved_hosts: "{{ report_rows | selectattr('result', 'in', ['FAILED', 'UNREACHABLE']) | map(attribute='host') | list }}"
+  delegate_to: localhost
+  run_once: true
+
+- name: "Report: Fail playbook jika masih ada host unresolved dan fail_on_unresolved=true"
+  ansible.builtin.fail:
+    msg: "{{ unresolved_hosts | length }} host masih FAILED/UNREACHABLE: {{ unresolved_hosts | join(', ') }}"
+  delegate_to: localhost
+  run_once: true
+  when:
+    - fail_on_unresolved | default(false) | bool
+    - (unresolved_hosts | length) > 0

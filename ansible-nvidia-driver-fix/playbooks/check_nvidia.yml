@@ -1,0 +1,20 @@
+---
+# ==============================================================================
+# Tujuan      : Audit read-only status driver NVIDIA, mismatch/comm-error, GPU, dan hold
+# Caller      : User (CLI)
+# Dependensi  : roles/nvidia_diagnose, roles/nvidia_report
+# Main Functions: Diagnosis seluruh server target -> cetak tabel status -> simpan report check
+# Side Effects: Menulis file report ke reports/YYYY-MM-DD/check_*.txt jika save_report=true
+# ==============================================================================
+
+- name: "Audit Read-Only Status Driver NVIDIA Seluruh Fleet"
+  hosts: "{{ target_hosts | default('gpu_servers') }}"
+  gather_facts: false
+  become: false
+  ignore_unreachable: true
+
+  roles:
+    - role: nvidia_diagnose
+    - role: nvidia_report
+      vars:
+        report_mode: "check"

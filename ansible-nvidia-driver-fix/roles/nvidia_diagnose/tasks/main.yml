@@ -1,0 +1,297 @@
+---
+# ==============================================================================
+# Tujuan      : Deteksi GPU NVIDIA, status driver, mismatch/comm-error, dan status hold
+# Caller      : playbooks/check_nvidia.yml, playbooks/fix_nvidia.yml, playbooks/hold_nvidia.yml
+# Dependensi  : sysfs (/sys/bus/pci/devices), nvidia-smi, dpkg-query, apt-mark, python3
+# Main Functions: Klasifikasi status ke OK | MISMATCH | COMM_FAILED | NO_DRIVER | OTHER_ERROR | NO_GPU
+# Side Effects: None (strictly read-only; aman dijalankan tanpa perubahan sistem)
+# ==============================================================================
+
+- name: "Diagnose: Deteksi GPU NVIDIA via sysfs (vendor 0x10de, class 0x03*)"
+  ansible.builtin.shell: |
+    for d in /sys/bus/pci/devices/*; do
+      [ -r "$d/vendor" ] || continue
+      [ "$(cat "$d/vendor")" = "0x10de" ] || continue
+      case "$(cat "$d/class")" in
+        0x03*) echo "$(basename "$d") [$(cat "$d/device")]" ;;
+      esac
+    done
+  register: gpu_sysfs_probe
+  changed_when: false
+  check_mode: false
+
+- name: "Diagnose: Hitung fakta keberadaan GPU"
+  ansible.builtin.set_fact:
+    expect_gpu_mode: "{{ expect_gpu | default('auto') | string | lower }}"
+    gpu_detected_hardware: "{{ (gpu_sysfs_probe.stdout | trim | length) > 0 }}"
+    nvidia_gpu_pci_list: "{{ gpu_sysfs_probe.stdout_lines | default([]) }}"
+
+- name: "Diagnose: Set status has_nvidia_gpu"
+  ansible.builtin.set_fact:
+    has_nvidia_gpu: "{{ false if expect_gpu_mode == 'false' else (gpu_detected_hardware | bool) }}"
+    nvidia_gpu_count: "{{ 0 if expect_gpu_mode == 'false' else (nvidia_gpu_pci_list | length) }}"
+
+- name: "Diagnose: Kumpulkan info sistem (kernel, GPU, Secure Boot, dpkg, hold)"
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    import json
+    import os
+    import re
+    import subprocess
+
+    def run(cmd):
+        p = subprocess.run(cmd, shell=True, text=True, capture_output=True)
+        return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
+
+    _, kernel, _ = run("uname -r")
+    _, lspci_out, _ = run("lspci -nn 2>/dev/null | grep -iE 'VGA|3D|Display' | grep -i nvidia | head -1")
+    gpu_name = ""
+    if lspci_out:
+        m = re.sub(r'^[^:]+:\s*', '', lspci_out)
+        m = re.sub(r'\s*\[[0-9a-fA-F]{4}:[0-9a-fA-F]{4}\].*$', '', m).strip()
+        gpu_name = m
+
+    _, sb_out, _ = run("mokutil --sb-state 2>/dev/null")
+    sb_state = sb_out.splitlines()[0].strip() if sb_out else "unknown"
+
+    _, dpkg_drv, _ = run(
+        "dpkg-query -W -f='${Status}\\t${Package}\\n' 'nvidia-driver-*' 2>/dev/null "
+        "| awk '($1==\"install\" || $1==\"hold\") && $3==\"installed\" {print $4}' | sort -V | tail -1"
+    )
+
+    _, core_pkgs_raw, _ = run(
+        "dpkg-query -W -f='${Status}\\t${Package}\\n' 2>/dev/null "
+        "| awk '($1==\"install\" || $1==\"hold\") && $3==\"installed\" {print $4}' "
+        "| grep -E '^(nvidia-driver-|nvidia-dkms-|libnvidia-compute-)' | sort -u"
+    )
+    core_pkgs = [x for x in core_pkgs_raw.splitlines() if x]
+
+    _, held_raw, _ = run("apt-mark showhold 2>/dev/null")
+    held_set = set(x.strip() for x in held_raw.splitlines() if x.strip())
+
+    blacklist_exists = os.path.isfile("/etc/apt/apt.conf.d/99nvidia-hold-unattended")
+
+    if not core_pkgs:
+        hold_status = "NO_PKG"
+    else:
+        unheld = [p for p in core_pkgs if p not in held_set]
+        if unheld:
+            hold_status = "UNHELD"
+        elif not blacklist_exists:
+            hold_status = "NO_BLACKLIST"
+        else:
+            hold_status = "HELD"
+
+    print(json.dumps({
+        "kernel": kernel,
+        "gpu_name": gpu_name,
+        "sb_state": sb_state,
+        "installed_pkg": dpkg_drv,
+        "hold_status": hold_status,
+        "has_ubuntu_drivers": subprocess.run("command -v ubuntu-drivers >/dev/null 2>&1", shell=True).returncode == 0,
+    }))
+    PY
+  register: sys_probe_raw
+  changed_when: false
+  check_mode: false
+  when: has_nvidia_gpu | bool
+
+- name: "Diagnose: Parse info sistem"
+  ansible.builtin.set_fact:
+    sys_probe: "{{ sys_probe_raw.stdout | from_json }}"
+  when: has_nvidia_gpu | bool
+
+- name: "Diagnose: Jalankan nvidia-smi (read-only)"
+  ansible.builtin.command: nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
+  register: nvidia_smi_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: has_nvidia_gpu | bool
+
+- name: "Diagnose: Klasifikasikan status driver NVIDIA"
+  ansible.builtin.set_fact:
+    nvidia_smi_combined: "{{ ((nvidia_smi_probe.stdout | default('')) ~ ' ' ~ (nvidia_smi_probe.stderr | default(''))) | trim }}"
+    nvidia_status: >-
+      {%- if nvidia_smi_probe.rc == 0 -%}
+      OK
+      {%- elif nvidia_smi_combined_expr is search('Driver/library version mismatch', ignorecase=True) -%}
+      MISMATCH
+      {%- elif nvidia_smi_probe.rc == 127 or (nvidia_smi_combined_expr is search('No such file or directory|command not found', ignorecase=True)) -%}
+      NO_DRIVER
+      {%- elif nvidia_smi_combined_expr is search("couldn't communicate with the NVIDIA driver", ignorecase=True) -%}
+      COMM_FAILED
+      {%- else -%}
+      OTHER_ERROR
+      {%- endif -%}
+  vars:
+    nvidia_smi_combined_expr: "{{ (nvidia_smi_probe.stdout | default('')) ~ ' ' ~ (nvidia_smi_probe.stderr | default('')) }}"
+  when: has_nvidia_gpu | bool
+
+- name: "Diagnose: Preview paket rekomendasi via ubuntu-drivers (jika tersedia)"
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    import os
+    import re
+    import subprocess
+
+    p = subprocess.run("ubuntu-drivers devices 2>/dev/null || true", shell=True, text=True, capture_output=True)
+    lines = (p.stdout or "").splitlines()
+
+    pin_ver = os.environ.get("PIN_VER", "").strip()
+    flavor = os.environ.get("FLAVOR", "recommended").strip().lower()
+
+    candidates = []
+    recommended = []
+    for line in lines:
+        m = re.search(r'\b(nvidia-driver-(\d+)(?:-[a-z0-9-]+)?)\b', line)
+        if not m:
+            continue
+        pkg, ver = m.group(1), int(m.group(2))
+        if 'server' in pkg:
+            continue
+        candidates.append((ver, pkg, 'recommended' in line.lower()))
+        if 'recommended' in line.lower():
+            recommended.append((ver, pkg))
+
+    chosen = ""
+    if pin_ver:
+        # Cek apakah ada varian -open untuk versi tersebut
+        open_cand = f"nvidia-driver-{pin_ver}-open"
+        prop_cand = f"nvidia-driver-{pin_ver}"
+        has_open_in_devices = any(pkg == open_cand for _, pkg, _ in candidates)
+        if flavor == "open":
+            chosen = open_cand
+        elif flavor == "proprietary":
+            chosen = prop_cand
+        elif flavor == "recommended":
+            rec_for_pin = [pkg for ver, pkg in recommended if str(ver) == pin_ver]
+            chosen = rec_for_pin[0] if rec_for_pin else (open_cand if has_open_in_devices else prop_cand)
+        else:
+            chosen = open_cand if has_open_in_devices else prop_cand
+    else:
+        if recommended:
+            recommended.sort(key=lambda x: (x[0], 0 if x[1].endswith('-open') else 1), reverse=True)
+            base_pkg = recommended[0][1]
+            ver_m = re.match(r'^nvidia-driver-(\d+)', base_pkg)
+            ver_str = ver_m.group(1) if ver_m else ""
+            if flavor == "open" and ver_str:
+                chosen = f"nvidia-driver-{ver_str}-open"
+            elif flavor == "proprietary" and ver_str:
+                chosen = f"nvidia-driver-{ver_str}"
+            else:
+                chosen = base_pkg
+        elif candidates:
+            candidates.sort(key=lambda x: (x[0], 1 if not x[1].endswith('-open') else 0), reverse=True)
+            ver_str = str(candidates[0][0])
+            if flavor == "open":
+                chosen = f"nvidia-driver-{ver_str}-open"
+            elif flavor == "proprietary":
+                chosen = f"nvidia-driver-{ver_str}"
+            else:
+                chosen = candidates[0][1]
+
+    print(chosen if chosen else "auto (cek apt saat fix)")
+    PY
+  environment:
+    PIN_VER: "{{ nvidia_driver_version | default('') | string }}"
+    FLAVOR: "{{ nvidia_driver_flavor | default('recommended') | string }}"
+  register: recommended_preview_probe
+  changed_when: false
+  check_mode: false
+  when:
+    - has_nvidia_gpu | bool
+    - sys_probe.has_ubuntu_drivers | default(false) | bool
+    - nvidia_status in ['COMM_FAILED', 'NO_DRIVER'] or (nvidia_status == 'OTHER_ERROR' and (fix_other_errors | default('none')) == 'reinstall')
+
+- name: "Diagnose: Set fakta terstruktur untuk host GPU"
+  ansible.builtin.set_fact:
+    nvidia_diagnosed: true
+    nvidia_server_label: "{{ server_label | default(inventory_hostname) }}"
+    nvidia_kernel: "{{ sys_probe.kernel | default('-') }}"
+    nvidia_secure_boot: "{{ sys_probe.sb_state | default('unknown') }}"
+    nvidia_installed_pkg: "{{ sys_probe.installed_pkg | default('') }}"
+    nvidia_hold_status: "{{ sys_probe.hold_status | default('NO_PKG') }}"
+    nvidia_gpu_name: >-
+      {{
+        ((nvidia_smi_probe.stdout_lines[0].split(',')[0]) | trim)
+        if (nvidia_status == 'OK' and (nvidia_smi_probe.stdout_lines | default([]) | length) > 0)
+        else (
+          sys_probe.gpu_name
+          if (sys_probe.gpu_name | default('') != '')
+          else (nvidia_gpu_pci_list | first | default('NVIDIA GPU'))
+        )
+      }}
+    nvidia_before_version: >-
+      {{
+        ((nvidia_smi_probe.stdout_lines[0].split(',')[-1]) | trim)
+        if (nvidia_status == 'OK' and (nvidia_smi_probe.stdout_lines | default([]) | length) > 0)
+        else (
+          ((sys_probe.installed_pkg | regex_replace('^nvidia-driver-', '')) ~ '(pkg)')
+          if (sys_probe.installed_pkg | default('') != '')
+          else '-'
+        )
+      }}
+    nvidia_recommended_pkg_preview: >-
+      {{
+        (recommended_preview_probe.stdout | trim)
+        if (recommended_preview_probe is defined and recommended_preview_probe.stdout is defined and (recommended_preview_probe.stdout | trim) != '')
+        else (
+          'nvidia-driver-' ~ (nvidia_driver_version | string | trim)
+          if (nvidia_driver_version | default('') | string | trim) != ''
+          else 'auto (install ubuntu-drivers-common)'
+        )
+      }}
+    nvidia_after_version: >-
+      {{
+        ((nvidia_smi_probe.stdout_lines[0].split(',')[-1]) | trim)
+        if (nvidia_status == 'OK' and (nvidia_smi_probe.stdout_lines | default([]) | length) > 0)
+        else '-'
+      }}
+    nvidia_after_hold: "{{ sys_probe.hold_status | default('NO_PKG') }}"
+    nvidia_action_taken: >-
+      {{
+        'NONE'
+        if nvidia_status == 'OK'
+        else (
+          'SKIP (OTHER_ERROR)'
+          if (nvidia_status == 'OTHER_ERROR' and (fix_other_errors | default('none')) == 'none')
+          else 'PENDING'
+        )
+      }}
+    nvidia_final_status: >-
+      {{
+        'HEALTHY'
+        if nvidia_status == 'OK'
+        else (
+          'NEEDS_MANUAL'
+          if (nvidia_status == 'OTHER_ERROR' and (fix_other_errors | default('none')) == 'none')
+          else 'PENDING'
+        )
+      }}
+    nvidia_error_detail: >-
+      {{
+        (nvidia_smi_combined | default(''))
+        if nvidia_status != 'OK'
+        else ''
+      }}
+  when: has_nvidia_gpu | bool
+
+- name: "Diagnose: Set fakta terstruktur untuk host non-GPU / expect_gpu=true gagal"
+  ansible.builtin.set_fact:
+    nvidia_diagnosed: true
+    nvidia_server_label: "{{ server_label | default(inventory_hostname) }}"
+    nvidia_kernel: "-"
+    nvidia_secure_boot: "unknown"
+    nvidia_installed_pkg: ""
+    nvidia_hold_status: "NO_PKG"
+    nvidia_gpu_name: "{{ 'MISSING GPU' if expect_gpu_mode == 'true' else 'CPU-only' }}"
+    nvidia_status: "{{ 'OTHER_ERROR' if expect_gpu_mode == 'true' else 'NO_GPU' }}"
+    nvidia_before_version: "-"
+    nvidia_recommended_pkg_preview: "-"
+    nvidia_after_version: "-"
+    nvidia_after_hold: "-"
+    nvidia_action_taken: "{{ 'FAIL (NO GPU)' if expect_gpu_mode == 'true' else 'SKIP (NO GPU)' }}"
+    nvidia_final_status: "{{ 'FAILED' if expect_gpu_mode == 'true' else 'SKIPPED' }}"
+    nvidia_error_detail: "{{ 'expect_gpu=true namun GPU NVIDIA tidak terdeteksi di /sys/bus/pci/devices' if expect_gpu_mode == 'true' else '' }}"
+  when: not (has_nvidia_gpu | bool)

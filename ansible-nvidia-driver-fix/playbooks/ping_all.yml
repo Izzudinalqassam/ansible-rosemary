@@ -1,0 +1,34 @@
+---
+# ==============================================================================
+# Tujuan      : Cek konektivitas SSH & hak akses sudo ke seluruh server target
+# Caller      : User (CLI)
+# Dependensi  : inventory/hosts.ini, inventory/group_vars/all.yml
+# Main Functions: Test ping SSH + cek sudo non-interaktif (sudo -n true) + tampilkan ringkasan
+# Side Effects: None (read-only)
+# ==============================================================================
+
+- name: "Ping & Cek Sudo Seluruh Server GPU"
+  hosts: "{{ target_hosts | default('gpu_servers') }}"
+  gather_facts: false
+  ignore_unreachable: true
+
+  tasks:
+    - name: "Ping SSH"
+      ansible.builtin.ping:
+      register: ping_res
+
+    - name: "Cek akses sudo"
+      ansible.builtin.command: whoami
+      become: true
+      register: sudo_res
+      changed_when: false
+      failed_when: false
+
+    - name: "Tampilkan ringkasan koneksi per host"
+      ansible.builtin.debug:
+        msg: >-
+          {{
+            '✅ ' ~ inventory_hostname ~ ' (' ~ (ansible_host | default(inventory_hostname)) ~ ') — SSH OK, sudo=' ~ (sudo_res.stdout | default('unknown'))
+            if (sudo_res.rc | default(1)) == 0
+            else '⚠️ ' ~ inventory_hostname ~ ' (' ~ (ansible_host | default(inventory_hostname)) ~ ') — SSH OK, sudo GAGAL'
+          }}

@@ -1,0 +1,336 @@
+---
+# ==============================================================================
+# Tujuan      : Install ulang driver NVIDIA secara bersih sesuai rekomendasi GPU
+# Caller      : playbooks/fix_nvidia.yml (PHASE 2B) & roles/nvidia_fix_mismatch (eskalasi)
+# Dependensi  : apt, dpkg-query, ubuntu-drivers-common, dkms, roles/nvidia_hold
+# Main Functions: Tunggu lock -> prasyarat -> deteksi rekomendasi -> unhold & purge driver
+#                 (kecuali docker/container toolkit) -> install driver -> DKMS -> reboot -> verifikasi -> hold
+# Side Effects: Purge paket driver NVIDIA lama, install driver NVIDIA baru, reboot server, apt-mark hold
+# ==============================================================================
+
+- name: "Fix Reinstall (Dry-Run): Simulasi clean reinstall driver NVIDIA"
+  ansible.builtin.set_fact:
+    nvidia_action_taken: >-
+      {{
+        ('DRY_RUN: REBOOT->REINSTALL(' if (nvidia_escalated_from_mismatch | default(false) | bool) else 'DRY_RUN: REINSTALL(')
+        ~ (nvidia_recommended_pkg_preview | default('auto')) ~ ')'
+      }}
+    nvidia_final_status: "DRY_RUN"
+  when: (dry_run | default(false) | bool) or ansible_check_mode
+
+- name: "Fix Reinstall: Proses clean reinstall driver NVIDIA sesuai GPU"
+  when:
+    - not (dry_run | default(false) | bool)
+    - not ansible_check_mode
+  block:
+    - name: "Fix Reinstall [1/8]: Tunggu apt/dpkg lock & pulihkan dpkg jika terputus"
+      ansible.builtin.shell: |
+        TIMEOUT={{ apt_lock_timeout | default(300) | int }}
+        WAITED=0
+        while fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; do
+          if [ "$WAITED" -ge "$TIMEOUT" ]; then
+            echo "ERROR: apt/dpkg lock masih dipegang setelah ${TIMEOUT}s" >&2
+            exit 1
+          fi
+          sleep 5
+          WAITED=$((WAITED + 5))
+        done
+        if [ -n "$(dpkg --audit 2>/dev/null || true)" ]; then
+          DEBIAN_FRONTEND=noninteractive dpkg --configure -a
+          DEBIAN_FRONTEND=noninteractive apt-get install -f -y \
+            -o Dpkg::Options::="--force-confdef" \
+            -o Dpkg::Options::="--force-confold"
+        fi
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: "Fix Reinstall [2/8]: Update apt cache & install prasyarat (ubuntu-drivers, dkms, build-essential)"
+      ansible.builtin.apt:
+        name:
+          - ubuntu-drivers-common
+          - dkms
+          - build-essential
+          - pciutils
+        state: present
+        update_cache: true
+        cache_valid_time: 600
+        lock_timeout: "{{ apt_lock_timeout | default(300) }}"
+      register: prereq_apt_result
+      until: prereq_apt_result is succeeded
+      retries: "{{ download_retries | default(3) }}"
+      delay: "{{ download_retry_delay | default(15) }}"
+
+    - name: "Fix Reinstall [2b/8]: Cek ketersediaan linux-headers untuk kernel berjalan"
+      ansible.builtin.shell: |
+        k="linux-headers-$(uname -r)"
+        if apt-cache show "$k" >/dev/null 2>&1; then
+          echo "$k"
+        fi
+      args:
+        executable: /bin/bash
+      register: running_kernel_headers
+      changed_when: false
+
+    - name: "Fix Reinstall [2c/8]: Install linux-headers untuk kernel berjalan"
+      ansible.builtin.apt:
+        name: "{{ running_kernel_headers.stdout | trim }}"
+        state: present
+        lock_timeout: "{{ apt_lock_timeout | default(300) }}"
+      register: headers_apt_result
+      until: headers_apt_result is succeeded
+      retries: "{{ download_retries | default(3) }}"
+      delay: "{{ download_retry_delay | default(15) }}"
+      when: (running_kernel_headers.stdout | default('') | trim) != ''
+
+    - name: "Fix Reinstall [3/8]: Deteksi driver NVIDIA yang direkomendasikan sesuai GPU (sebelum purge)"
+      ansible.builtin.shell: |
+        python3 - <<'PY'
+        import os
+        import re
+        import subprocess
+        import sys
+
+        p = subprocess.run("ubuntu-drivers devices 2>/dev/null || true", shell=True, text=True, capture_output=True)
+        raw_out = p.stdout or ""
+        lines = raw_out.splitlines()
+
+        pin_ver = os.environ.get("PIN_VER", "").strip()
+        flavor = os.environ.get("FLAVOR", "recommended").strip().lower()
+
+        def pkg_exists(pkg_name):
+            r = subprocess.run(["apt-cache", "show", pkg_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return r.returncode == 0
+
+        candidates = []
+        recommended = []
+        for line in lines:
+            m = re.search(r'\b(nvidia-driver-(\d+)(?:-[a-z0-9-]+)?)\b', line)
+            if not m:
+                continue
+            pkg, ver = m.group(1), int(m.group(2))
+            if 'server' in pkg:
+                continue
+            candidates.append((ver, pkg, 'recommended' in line.lower()))
+            if 'recommended' in line.lower():
+                recommended.append((ver, pkg))
+
+        chosen = ""
+        if pin_ver:
+            open_cand = f"nvidia-driver-{pin_ver}-open"
+            prop_cand = f"nvidia-driver-{pin_ver}"
+            has_open_in_devices = any(pkg == open_cand for _, pkg, _ in candidates)
+            if flavor == "open":
+                chosen = open_cand
+            elif flavor == "proprietary":
+                chosen = prop_cand
+            elif flavor == "recommended":
+                rec_for_pin = [pkg for ver, pkg in recommended if str(ver) == pin_ver]
+                if rec_for_pin:
+                    chosen = rec_for_pin[0]
+                elif has_open_in_devices and pkg_exists(open_cand):
+                    chosen = open_cand
+                else:
+                    chosen = prop_cand
+            else:
+                chosen = open_cand if (has_open_in_devices and pkg_exists(open_cand)) else prop_cand
+        else:
+            if recommended:
+                recommended.sort(key=lambda x: (x[0], 0 if x[1].endswith('-open') else 1), reverse=True)
+                base_pkg = recommended[0][1]
+                ver_m = re.match(r'^nvidia-driver-(\d+)', base_pkg)
+                ver_str = ver_m.group(1) if ver_m else ""
+                if flavor == "open" and ver_str and pkg_exists(f"nvidia-driver-{ver_str}-open"):
+                    chosen = f"nvidia-driver-{ver_str}-open"
+                elif flavor == "proprietary" and ver_str and pkg_exists(f"nvidia-driver-{ver_str}"):
+                    chosen = f"nvidia-driver-{ver_str}"
+                else:
+                    chosen = base_pkg
+            elif candidates:
+                candidates.sort(key=lambda x: (x[0], 1 if not x[1].endswith('-open') else 0), reverse=True)
+                ver_str = str(candidates[0][0])
+                if flavor == "open" and pkg_exists(f"nvidia-driver-{ver_str}-open"):
+                    chosen = f"nvidia-driver-{ver_str}-open"
+                elif flavor == "proprietary" and pkg_exists(f"nvidia-driver-{ver_str}"):
+                    chosen = f"nvidia-driver-{ver_str}"
+                else:
+                    chosen = candidates[0][1]
+
+        if not chosen or not pkg_exists(chosen):
+            sys.stderr.write(f"Gagal menentukan paket driver valid (chosen='{chosen}'). Output ubuntu-drivers:\n{raw_out}\n")
+            sys.exit(2)
+
+        print(chosen)
+        PY
+      environment:
+        PIN_VER: "{{ nvidia_driver_version | default('') | string }}"
+        FLAVOR: "{{ nvidia_driver_flavor | default('recommended') | string }}"
+      register: target_driver_probe
+      changed_when: false
+
+    - name: "Fix Reinstall [3b/8]: Set nama paket driver target"
+      ansible.builtin.set_fact:
+        nvidia_target_pkg: "{{ target_driver_probe.stdout | trim }}"
+
+    - name: "Fix Reinstall [4/8]: Unhold paket driver NVIDIA lama (kecuali nvidia-docker/container-toolkit)"
+      ansible.builtin.shell: |
+        held=$(apt-mark showhold 2>/dev/null \
+          | grep -E '^(nvidia-|libnvidia-|xserver-xorg-video-nvidia-|linux-modules-nvidia-|linux-objects-nvidia-|linux-signatures-nvidia-)' \
+          | grep -vE '^(nvidia-docker|nvidia-container-|libnvidia-container)' \
+          | sort -u || true)
+        if [ -n "$held" ]; then
+          printf '%s\n' "$held" | xargs -r apt-mark unhold >/dev/null
+          echo "UNHELD:$(printf '%s' "$held" | tr '\n' ' ')"
+        else
+          echo "NO_HELD"
+        fi
+      args:
+        executable: /bin/bash
+      register: pre_purge_unhold
+      changed_when: "'UNHELD:' in pre_purge_unhold.stdout"
+
+    - name: "Fix Reinstall [5/8]: Hentikan nvidia-persistenced & purge bersih paket driver NVIDIA lama"
+      ansible.builtin.shell: |
+        systemctl stop nvidia-persistenced >/dev/null 2>&1 || true
+        pkgs=$(dpkg-query -W -f='${Status}\t${Package}\n' 2>/dev/null \
+          | awk '$1 != "deinstall" && $3 != "not-installed" {print $NF}' \
+          | grep -E '^(nvidia-|libnvidia-|xserver-xorg-video-nvidia-|linux-modules-nvidia-|linux-objects-nvidia-|linux-signatures-nvidia-)' \
+          | grep -vE '^(nvidia-docker|nvidia-container-|libnvidia-container)' \
+          | sort -u || true)
+        if [ -n "$pkgs" ]; then
+          DEBIAN_FRONTEND=noninteractive apt-get purge -y --allow-change-held-packages $pkgs
+          DEBIAN_FRONTEND=noninteractive dpkg --configure -a
+          DEBIAN_FRONTEND=noninteractive apt-get install -f -y \
+            -o Dpkg::Options::="--force-confdef" \
+            -o Dpkg::Options::="--force-confold"
+          echo "PURGED_COUNT=$(printf '%s\n' "$pkgs" | wc -l)"
+        else
+          echo "NOTHING_TO_PURGE"
+        fi
+      args:
+        executable: /bin/bash
+      register: purge_driver_result
+      changed_when: "'PURGED_COUNT=' in purge_driver_result.stdout"
+
+    - name: "Fix Reinstall [6/8]: Install driver NVIDIA rekomendasi ({{ nvidia_target_pkg }})"
+      ansible.builtin.apt:
+        name: "{{ nvidia_target_pkg }}"
+        state: present
+        lock_timeout: "{{ apt_lock_timeout | default(300) }}"
+        dpkg_options: "force-confdef,force-confold"
+      register: install_driver_result
+      until: install_driver_result is succeeded
+      retries: "{{ download_retries | default(3) }}"
+      delay: "{{ download_retry_delay | default(15) }}"
+
+    - name: "Fix Reinstall [7/8]: Pastikan modul kernel NVIDIA (DKMS) terpasang untuk kernel aktif"
+      ansible.builtin.shell: |
+        KVER="$(uname -r)"
+        if ! modinfo -k "$KVER" nvidia >/dev/null 2>&1; then
+          dkms autoinstall -k "$KVER" || true
+          update-initramfs -u -k "$KVER" || true
+        fi
+        modinfo -k "$KVER" nvidia >/dev/null 2>&1 && echo "MODULE_READY" || echo "MODULE_MISSING_ON_CURRENT_KERNEL"
+      args:
+        executable: /bin/bash
+      register: dkms_check_result
+      changed_when: false
+      failed_when: false
+
+    - name: "Fix Reinstall [8/8]: Reboot server untuk memuat driver NVIDIA baru"
+      ansible.builtin.reboot:
+        msg: "Reboot otomatis oleh Ansible (ansible-nvidia-driver-fix) - aktivasi driver NVIDIA baru"
+        reboot_timeout: "{{ reboot_wait_timeout | default(600) }}"
+        connect_timeout: 20
+        pre_reboot_delay: 5
+        post_reboot_delay: 15
+        test_command: whoami
+      register: reinstall_reboot
+
+    - name: "Fix Reinstall: Verifikasi nvidia-smi pasca-reboot"
+      ansible.builtin.command: nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
+      register: post_reinstall_smi
+      changed_when: false
+      failed_when: false
+      until: post_reinstall_smi.rc == 0
+      retries: "{{ post_reboot_smi_retries | default(4) }}"
+      delay: "{{ post_reboot_smi_delay | default(5) }}"
+
+    - name: "Fix Reinstall: Berhasil pulih setelah install ulang"
+      when: post_reinstall_smi.rc == 0
+      block:
+        - name: "Fix Reinstall: Terapkan hold paket NVIDIA agar versi terkunci"
+          ansible.builtin.include_role:
+            name: nvidia_hold
+          vars:
+            nvidia_hold_action: "hold"
+          when: nvidia_hold_packages | default(true) | bool
+
+        - name: "Fix Reinstall: Tunggu Docker service aktif jika terinstall"
+          ansible.builtin.command: systemctl is-active docker
+          register: docker_after_reinstall
+          changed_when: false
+          failed_when: false
+          until: "(docker_after_reinstall.stdout | default('') | trim) != 'activating'"
+          retries: 12
+          delay: 5
+          when: wait_docker_after_reboot | default(true) | bool
+
+        - name: "Fix Reinstall: Catat hasil pemulihan"
+          ansible.builtin.set_fact:
+            nvidia_action_taken: >-
+              {{
+                ('REBOOT->REINSTALL(' if (nvidia_escalated_from_mismatch | default(false) | bool) else 'REINSTALL(')
+                ~ nvidia_target_pkg ~ ')'
+                ~ ('+HOLD' if (nvidia_hold_packages | default(true) | bool) else '')
+              }}
+            nvidia_after_version: "{{ ((post_reinstall_smi.stdout_lines | default([]) | first | default('')).split(',')[-1]) | trim | default('-') }}"
+            nvidia_after_hold: "{{ nvidia_after_hold | default('UNHELD') }}"
+            nvidia_final_status: "RECOVERED"
+            nvidia_error_detail: ""
+
+    - name: "Fix Reinstall: Kumpulkan diagnostik jika nvidia-smi masih gagal pasca-reboot"
+      when: post_reinstall_smi.rc != 0
+      block:
+        - name: "Fix Reinstall: Ambil status Secure Boot, DKMS, kernel, dan dmesg"
+          ansible.builtin.shell: |
+            SB=$(mokutil --sb-state 2>/dev/null | head -1 || echo "unknown")
+            KVER=$(uname -r)
+            DKMS=$(dkms status 2>/dev/null | tr '\n' ';' || echo "none")
+            DMESG=$(dmesg 2>/dev/null | grep -iE 'nvidia|nvrm|mok' | tail -n 8 | tr '\n' ';' || true)
+            echo "SB=$SB | KERNEL=$KVER | DKMS=$DKMS | DMESG=$DMESG"
+          args:
+            executable: /bin/bash
+          register: reinstall_diag
+          changed_when: false
+          failed_when: false
+
+        - name: "Fix Reinstall: Catat status FAILED beserta petunjuk diagnostik"
+          ansible.builtin.set_fact:
+            nvidia_action_taken: >-
+              {{
+                ('REBOOT->REINSTALL(' if (nvidia_escalated_from_mismatch | default(false) | bool) else 'REINSTALL(')
+                ~ (nvidia_target_pkg | default('auto')) ~ ')'
+              }}
+            nvidia_after_version: "-"
+            nvidia_final_status: "FAILED"
+            nvidia_error_detail: >-
+              {{
+                '⚠️ Secure Boot ENABLED — matikan di BIOS atau enroll MOK key lalu reboot! '
+                if ('SecureBoot enabled' in (reinstall_diag.stdout | default('')))
+                else ''
+              }}nvidia-smi gagal (rc={{ post_reinstall_smi.rc }}):
+              {{ ((post_reinstall_smi.stdout | default('')) ~ ' ' ~ (post_reinstall_smi.stderr | default(''))) | trim }}
+              | {{ reinstall_diag.stdout | default('') | trim }}
+
+  rescue:
+    - name: "Fix Reinstall: Catat kegagalan proses reinstall"
+      ansible.builtin.set_fact:
+        nvidia_action_taken: >-
+          {{
+            ('REBOOT->REINSTALL(' if (nvidia_escalated_from_mismatch | default(false) | bool) else 'REINSTALL(')
+            ~ (nvidia_target_pkg | default('auto')) ~ ')'
+          }}
+        nvidia_after_version: "-"
+        nvidia_final_status: "FAILED"
+        nvidia_error_detail: "{{ ansible_failed_result.msg | default('Gagal saat proses clean reinstall driver NVIDIA') }}"

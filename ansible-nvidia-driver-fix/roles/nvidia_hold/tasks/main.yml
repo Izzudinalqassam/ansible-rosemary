@@ -1,0 +1,99 @@
+---
+# ==============================================================================
+# Tujuan      : Hold atau unhold paket NVIDIA + kelola blacklist unattended-upgrades
+# Caller      : roles/nvidia_fix_mismatch, roles/nvidia_fix_reinstall, playbooks/fix_nvidia.yml, playbooks/hold_nvidia.yml
+# Dependensi  : dpkg-query, apt-mark, comm, /etc/apt/apt.conf.d/
+# Main Functions: apt-mark hold/unhold paket NVIDIA & sinkronisasi 99nvidia-hold-unattended
+# Side Effects: Mengubah status hold apt paket NVIDIA dan file /etc/apt/apt.conf.d/99nvidia-hold-unattended
+# ==============================================================================
+
+- name: "Hold: Set mode aksi hold/unhold"
+  ansible.builtin.set_fact:
+    _hold_mode: "{{ nvidia_hold_action | default('hold') | string | lower }}"
+    _hold_pattern: '^(nvidia-|libnvidia-|xserver-xorg-video-nvidia-|linux-modules-nvidia-|linux-objects-nvidia-|linux-signatures-nvidia-|nvidia-container-toolkit|libnvidia-container)'
+
+- name: "Hold: Terapkan apt-mark hold pada paket NVIDIA yang terinstall"
+  ansible.builtin.shell: |
+    installed=$(dpkg-query -W -f='${Status}\t${Package}\n' 2>/dev/null \
+      | awk '($1=="install" || $1=="hold") && $3=="installed" {print $4}' \
+      | grep -E '{{ _hold_pattern }}' \
+      | sort -u || true)
+    if [ -z "$installed" ]; then
+      echo "NO_PACKAGES"
+      exit 0
+    fi
+    held=$(apt-mark showhold 2>/dev/null | sort -u || true)
+    to_hold=$(comm -23 <(printf '%s\n' "$installed") <(printf '%s\n' "$held"))
+    if [ -z "$to_hold" ]; then
+      echo "ALREADY_HELD"
+      exit 0
+    fi
+    if [ "{{ (ansible_check_mode or (dry_run | default(false) | bool)) | lower }}" = "true" ]; then
+      echo "WOULD_HOLD:$(printf '%s' "$to_hold" | tr '\n' ' ')"
+      exit 0
+    fi
+    printf '%s\n' "$to_hold" | xargs -r apt-mark hold >/dev/null
+    echo "HELD_NOW:$(printf '%s' "$to_hold" | tr '\n' ' ')"
+  args:
+    executable: /bin/bash
+  register: nvidia_hold_cmd
+  changed_when: "'HELD_NOW:' in nvidia_hold_cmd.stdout or 'WOULD_HOLD:' in nvidia_hold_cmd.stdout"
+  check_mode: false
+  when: _hold_mode == 'hold'
+
+- name: "Hold: Tulis blacklist unattended-upgrades agar driver NVIDIA tidak auto-update"
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/99nvidia-hold-unattended
+    mode: "0644"
+    content: |
+      // Dikelola oleh Ansible (ansible-nvidia-driver-fix) — cegah auto-update driver NVIDIA
+      Unattended-Upgrade::Package-Blacklist {
+          "nvidia-";
+          "libnvidia-";
+          "xserver-xorg-video-nvidia-";
+          "linux-modules-nvidia-";
+          "linux-objects-nvidia-";
+          "linux-signatures-nvidia-";
+          "cuda-";
+      };
+  when:
+    - _hold_mode == 'hold'
+    - not (dry_run | default(false) | bool)
+
+- name: "Hold: Update fakta status hold setelah hold"
+  ansible.builtin.set_fact:
+    nvidia_after_hold: "{{ 'NO_PKG' if 'NO_PACKAGES' in (nvidia_hold_cmd.stdout | default('')) else 'HELD' }}"
+  when: _hold_mode == 'hold'
+
+- name: "Unhold: Lepas apt-mark hold pada paket NVIDIA"
+  ansible.builtin.shell: |
+    held=$(apt-mark showhold 2>/dev/null | grep -E '{{ _hold_pattern }}' | sort -u || true)
+    if [ -z "$held" ]; then
+      echo "ALREADY_UNHELD"
+      exit 0
+    fi
+    if [ "{{ (ansible_check_mode or (dry_run | default(false) | bool)) | lower }}" = "true" ]; then
+      echo "WOULD_UNHOLD:$(printf '%s' "$held" | tr '\n' ' ')"
+      exit 0
+    fi
+    printf '%s\n' "$held" | xargs -r apt-mark unhold >/dev/null
+    echo "UNHELD_NOW:$(printf '%s' "$held" | tr '\n' ' ')"
+  args:
+    executable: /bin/bash
+  register: nvidia_unhold_cmd
+  changed_when: "'UNHELD_NOW:' in nvidia_unhold_cmd.stdout or 'WOULD_UNHOLD:' in nvidia_unhold_cmd.stdout"
+  check_mode: false
+  when: _hold_mode == 'unhold'
+
+- name: "Unhold: Hapus blacklist unattended-upgrades untuk NVIDIA"
+  ansible.builtin.file:
+    path: /etc/apt/apt.conf.d/99nvidia-hold-unattended
+    state: absent
+  when:
+    - _hold_mode == 'unhold'
+    - not (dry_run | default(false) | bool)
+
+- name: "Unhold: Update fakta status hold setelah unhold"
+  ansible.builtin.set_fact:
+    nvidia_after_hold: "UNHELD"
+  when: _hold_mode == 'unhold'

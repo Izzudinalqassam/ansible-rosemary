@@ -1,0 +1,70 @@
+---
+# ==============================================================================
+# Tujuan      : Kelola hold / unhold paket NVIDIA secara mandiri tanpa reboot
+# Caller      : User (CLI) — default hold; gunakan -e nvidia_hold_action=unhold untuk melepas
+# Dependensi  : roles/nvidia_diagnose, roles/nvidia_hold, roles/nvidia_report
+# Main Functions: Diagnosis GPU -> hold/unhold pada server yang drivernya aktif -> cetak ringkasan
+# Side Effects: apt-mark hold/unhold & tulis/hapus /etc/apt/apt.conf.d/99nvidia-hold-unattended
+# ==============================================================================
+
+- name: "PHASE 1 | Cek Status GPU & Driver Saat Ini"
+  hosts: "{{ target_hosts | default('gpu_servers') }}"
+  gather_facts: false
+  become: false
+  ignore_unreachable: true
+
+  roles:
+    - role: nvidia_diagnose
+
+- name: "PHASE 2 | Terapkan {{ nvidia_hold_action | default('hold') | upper }} Paket NVIDIA"
+  hosts: "{{ target_hosts | default('gpu_servers') }}"
+  gather_facts: false
+  become: true
+  ignore_unreachable: true
+
+  tasks:
+    - name: "Hold Playbook | Skip server dengan driver tidak OK agar tidak mengunci driver rusak"
+      ansible.builtin.set_fact:
+        nvidia_action_taken: "SKIP ({{ nvidia_status }})"
+        nvidia_final_status: "{{ 'SKIPPED' if nvidia_status == 'NO_GPU' else 'NEEDS_MANUAL' }}"
+      when:
+        - nvidia_diagnosed | default(false) | bool
+        - nvidia_status != 'OK'
+
+    - name: "Hold Playbook (Dry-Run) | Simulasi {{ nvidia_hold_action | default('hold') }}"
+      ansible.builtin.set_fact:
+        nvidia_action_taken: "DRY_RUN: {{ nvidia_hold_action | default('hold') | upper }}"
+        nvidia_final_status: "DRY_RUN"
+      when:
+        - nvidia_diagnosed | default(false) | bool
+        - nvidia_status == 'OK'
+        - (dry_run | default(false) | bool) or ansible_check_mode
+
+    - name: "Hold Playbook | Eksekusi {{ nvidia_hold_action | default('hold') }} pada server sehat"
+      when:
+        - nvidia_diagnosed | default(false) | bool
+        - nvidia_status == 'OK'
+        - not (dry_run | default(false) | bool)
+        - not ansible_check_mode
+      block:
+        - name: "Hold Playbook | Jalankan role nvidia_hold"
+          ansible.builtin.include_role:
+            name: nvidia_hold
+          vars:
+            nvidia_hold_action: "{{ nvidia_hold_action | default('hold') }}"
+
+        - name: "Hold Playbook | Catat status akhir"
+          ansible.builtin.set_fact:
+            nvidia_action_taken: "{{ (nvidia_hold_action | default('hold')) | upper }}"
+            nvidia_final_status: "{{ 'UNHOLD_APPLIED' if (nvidia_hold_action | default('hold') | lower) == 'unhold' else 'HOLD_APPLIED' }}"
+
+- name: "PHASE 3 | Ringkasan Hold/Unhold & Simpan Report"
+  hosts: "{{ target_hosts | default('gpu_servers') }}"
+  gather_facts: false
+  become: false
+  ignore_unreachable: true
+
+  roles:
+    - role: nvidia_report
+      vars:
+        report_mode: "hold"

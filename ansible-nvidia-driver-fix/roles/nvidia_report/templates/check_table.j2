@@ -1,0 +1,40 @@
+{# ============================================================================
+   Tujuan      : Template tabel status diagnosis awal driver NVIDIA per server
+   Caller      : roles/nvidia_report/tasks/main.yml (report_mode == 'check')
+   Dependensi  : Facts report_rows, report_timestamp
+   Side Effects: None (output string ke terminal & opsional file report)
+   ============================================================================ #}
+{%- set ok_cnt = report_rows | selectattr('status', 'equalto', 'OK') | list | length -%}
+{%- set mismatch_cnt = report_rows | selectattr('status', 'equalto', 'MISMATCH') | list | length -%}
+{%- set comm_cnt = report_rows | selectattr('status', 'equalto', 'COMM_FAILED') | list | length -%}
+{%- set nodrv_cnt = report_rows | selectattr('status', 'equalto', 'NO_DRIVER') | list | length -%}
+{%- set other_cnt = report_rows | selectattr('status', 'equalto', 'OTHER_ERROR') | list | length -%}
+{%- set nogpu_cnt = report_rows | selectattr('status', 'equalto', 'NO_GPU') | list | length -%}
+{%- set unreach_cnt = report_rows | selectattr('status', 'equalto', 'UNREACHABLE') | list | length -%}
+═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+ NVIDIA DRIVER HEALTHCHECK — {{ report_timestamp }}
+═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+{{ "%-14s" | format("HOST") }} │ {{ "%-15s" | format("IP") }} │ {{ "%-24s" | format("GPU") }} │ {{ "%-12s" | format("STATUS") }} │ {{ "%-12s" | format("DRIVER") }} │ {{ "%-12s" | format("HOLD") }} │ RECOMMENDED / ACTION
+───────────────┼─────────────────┼──────────────────────────┼──────────────┼──────────────┼──────────────┼──────────────────────────────
+{% for r in report_rows %}
+{%- set plan_col = (
+  'NONE' if (r.status == 'OK' and r.hold_before == 'HELD') else
+  ('HOLD' if r.status == 'OK' else
+  ('REBOOT+HOLD' if r.status == 'MISMATCH' else
+  ('REINSTALL(' ~ r.recommended ~ ')' if r.status in ['COMM_FAILED', 'NO_DRIVER'] else
+  ('SKIP (NO GPU)' if r.status == 'NO_GPU' else
+  ('UNREACHABLE' if r.status == 'UNREACHABLE' else 'MANUAL CHECK')))))
+) -%}
+{{ "%-14s" | format(r.host[:14]) }} │ {{ "%-15s" | format(r.ip[:15]) }} │ {{ "%-24s" | format(r.gpu[:24]) }} │ {{ "%-12s" | format(r.status) }} │ {{ "%-12s" | format(r.before_ver[:12]) }} │ {{ "%-12s" | format(r.hold_before[:12]) }} │ {{ plan_col }}
+{% endfor %}
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ TOTAL: {{ report_rows | length }} │ OK: {{ ok_cnt }} │ MISMATCH: {{ mismatch_cnt }} │ COMM_FAILED: {{ comm_cnt }} │ NO_DRIVER: {{ nodrv_cnt }} │ OTHER_ERROR: {{ other_cnt }} │ NO_GPU: {{ nogpu_cnt }} │ UNREACHABLE: {{ unreach_cnt }}
+═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+{%- set err_rows = report_rows | selectattr('error_detail', 'ne', '') | list -%}
+{% if err_rows | length > 0 %}
+
+DIAGNOSTICS:
+{% for r in err_rows %}
+- [{{ r.host }} / {{ r.ip }}] ({{ r.status }}): {{ r.error_detail }}
+{% endfor %}
+{% endif %}

@@ -1,0 +1,125 @@
+---
+# ==============================================================================
+# Tujuan      : Playbook utama auto-diagnose & auto-fix driver NVIDIA (mismatch & comm-failed)
+# Caller      : User (CLI)
+# Dependensi  : roles/nvidia_diagnose, nvidia_fix_mismatch, nvidia_fix_reinstall, nvidia_hold, nvidia_report
+# Main Functions:
+#   PHASE 1  : Diagnose seluruh host + tampilkan tabel awal + daftarkan dynamic groups
+#   PHASE 2A : Fix MISMATCH (rolling serial, reboot -> verify -> hold / eskalasi reinstall)
+#   PHASE 2B : Fix COMM_FAILED / NO_DRIVER (rolling serial, purge driver -> install recommended -> reboot -> hold)
+#   PHASE 2C : Enforce hold pada server sehat yang belum ter-hold (tanpa reboot)
+#   PHASE 3  : Tampilkan tabel ringkasan akhir & simpan report ke reports/YYYY-MM-DD/
+# Side Effects: Reboot server bermasalah, purge/install paket driver NVIDIA, apt-mark hold, tulis report
+# ==============================================================================
+
+- name: "PHASE 1 | Diagnosis Awal Driver NVIDIA & Pemetaan Target Remediasi"
+  hosts: "{{ target_hosts | default('gpu_servers') }}"
+  gather_facts: false
+  become: false
+  ignore_unreachable: true
+
+  roles:
+    - role: nvidia_diagnose
+    - role: nvidia_report
+      vars:
+        report_mode: "check"
+        report_save_file: false
+
+  post_tasks:
+    - name: "PHASE 1 | Daftarkan target MISMATCH ke group nvidia_mismatch_targets"
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: nvidia_mismatch_targets
+      loop: "{{ ansible_play_hosts }}"
+      run_once: true
+      when: >-
+        hostvars[item].nvidia_status | default('') == 'MISMATCH'
+        or (
+          hostvars[item].nvidia_status | default('') == 'OTHER_ERROR'
+          and (fix_other_errors | default('none')) == 'reboot'
+        )
+
+    - name: "PHASE 1 | Daftarkan target COMM_FAILED / NO_DRIVER ke group nvidia_reinstall_targets"
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: nvidia_reinstall_targets
+      loop: "{{ ansible_play_hosts }}"
+      run_once: true
+      when: >-
+        hostvars[item].nvidia_status | default('') in ['COMM_FAILED', 'NO_DRIVER']
+        or (
+          hostvars[item].nvidia_status | default('') == 'OTHER_ERROR'
+          and (fix_other_errors | default('none')) == 'reinstall'
+        )
+
+    - name: "PHASE 1 | Daftarkan server sehat yang belum ter-hold ke group nvidia_hold_targets"
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: nvidia_hold_targets
+      loop: "{{ ansible_play_hosts }}"
+      run_once: true
+      when:
+        - hostvars[item].nvidia_status | default('') == 'OK'
+        - hostvars[item].nvidia_hold_status | default('') != 'HELD'
+        - enforce_hold_on_healthy | default(true) | bool
+        - nvidia_hold_packages | default(true) | bool
+
+- name: "PHASE 2A | Remediasi MISMATCH (Reboot -> Verifikasi -> Hold / Eskalasi)"
+  hosts: nvidia_mismatch_targets
+  gather_facts: false
+  become: true
+  serial: "{{ fix_serial | default(5) }}"
+  ignore_unreachable: true
+
+  roles:
+    - role: nvidia_fix_mismatch
+
+- name: "PHASE 2B | Remediasi COMM_FAILED / NO_DRIVER (Clean Reinstall Sesuai GPU)"
+  hosts: nvidia_reinstall_targets
+  gather_facts: false
+  become: true
+  serial: "{{ fix_serial | default(5) }}"
+  ignore_unreachable: true
+
+  roles:
+    - role: nvidia_fix_reinstall
+
+- name: "PHASE 2C | Enforce Hold Paket NVIDIA pada Server Sehat yang Belum Ter-Hold"
+  hosts: nvidia_hold_targets
+  gather_facts: false
+  become: true
+  ignore_unreachable: true
+
+  tasks:
+    - name: "PHASE 2C (Dry-Run) | Simulasi hold pada server sehat"
+      ansible.builtin.set_fact:
+        nvidia_action_taken: "DRY_RUN: HOLD"
+        nvidia_final_status: "DRY_RUN"
+      when: (dry_run | default(false) | bool) or ansible_check_mode
+
+    - name: "PHASE 2C | Terapkan hold tanpa reboot"
+      when:
+        - not (dry_run | default(false) | bool)
+        - not ansible_check_mode
+      block:
+        - name: "PHASE 2C | Jalankan role nvidia_hold"
+          ansible.builtin.include_role:
+            name: nvidia_hold
+          vars:
+            nvidia_hold_action: "hold"
+
+        - name: "PHASE 2C | Catat hasil hold"
+          ansible.builtin.set_fact:
+            nvidia_action_taken: "HOLD"
+            nvidia_final_status: "HOLD_APPLIED"
+
+- name: "PHASE 3 | Ringkasan Akhir & Penyimpanan Report"
+  hosts: "{{ target_hosts | default('gpu_servers') }}"
+  gather_facts: false
+  become: false
+  ignore_unreachable: true
+
+  roles:
+    - role: nvidia_report
+      vars:
+        report_mode: "fix"

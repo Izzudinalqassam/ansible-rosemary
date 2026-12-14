@@ -1,0 +1,51 @@
+---
+# ==============================================================================
+# Tujuan      : Template variabel global & credential SSH/sudo untuk fix driver NVIDIA
+# Caller      : Disalin menjadi inventory/group_vars/all.yml sebelum dijalankan
+# Dependensi  : inventory/hosts.ini
+# Main Functions: Parameter SSH, seleksi driver, perilaku remediasi, timeout, & report
+# Side Effects: None
+# ==============================================================================
+
+# ─── SSH & Privilege Escalation ────────────────────────────────────────────────
+ansible_user: "your_ssh_user"
+ansible_ssh_pass: "CHANGE_ME"
+# ansible_ssh_private_key_file: "~/.ssh/id_rsa"  # uncomment jika pakai SSH key & hapus ansible_ssh_pass
+ansible_become_pass: "CHANGE_ME"
+ansible_python_interpreter: "/usr/bin/python3"
+
+# ─── Target & Deteksi GPU ──────────────────────────────────────────────────────
+target_hosts: "gpu_servers"
+expect_gpu: "auto"             # "auto" (deteksi sysfs), "true" (wajib GPU), "false" (skip NVIDIA)
+
+# ─── Pemilihan Paket Driver NVIDIA ─────────────────────────────────────────────
+# Kosong ("") = auto-detect rekomendasi terbaik per GPU via `ubuntu-drivers devices`
+# Isi versi (mis. "550") jika ingin seragam di seluruh fleet
+nvidia_driver_version: ""
+# Pilihan flavor:
+#   "recommended" -> ikuti paket bertanda recommended dari ubuntu-drivers (default)
+#   "auto"        -> pilih -open jika GPU mendukung & tersedia, selain itu proprietary
+#   "open"        -> paksa varian -open
+#   "proprietary" -> paksa varian proprietary (non-open)
+nvidia_driver_flavor: "recommended"
+
+# ─── Perilaku Remediasi ────────────────────────────────────────────────────────
+fix_serial: 5                              # jumlah server paralel per batch saat reboot/reinstall
+escalate_mismatch_to_reinstall: true       # jika MISMATCH tetap gagal setelah reboot, lanjut reinstall bersih
+fix_other_errors: "none"                   # "none" (aman, butuh cek manual) | "reboot" | "reinstall"
+nvidia_hold_packages: true                 # terapkan apt-mark hold + blacklist unattended-upgrades
+enforce_hold_on_healthy: true              # hold server sehat yang belum ter-hold (tanpa reboot)
+dry_run: false                             # true = hanya simulasi, tanpa reboot/purge/install/hold
+
+# ─── Timeout & Retry ───────────────────────────────────────────────────────────
+reboot_wait_timeout: 600                   # detik maksimal tunggu server up pasca-reboot
+apt_lock_timeout: 300                      # detik maksimal tunggu apt/dpkg lock dilepas
+download_retries: 3
+download_retry_delay: 15
+post_reboot_smi_retries: 4
+post_reboot_smi_delay: 5
+wait_docker_after_reboot: true             # tunggu docker.service bila masih activating pasca-reboot
+
+# ─── Output & Failure Behavior ─────────────────────────────────────────────────
+save_report: true
+fail_on_unresolved: false
